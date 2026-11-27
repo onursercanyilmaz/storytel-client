@@ -14,6 +14,23 @@ import type {
   BookChapter,
   BookshelfBook,
 } from "@/lib/storytel/types";
+import { AmbienceEngine, type AmbienceSound } from "@/lib/ambience";
+
+export interface StorytelDesktopBridge {
+  isElectron?: boolean;
+  toggleMiniMode?: () => Promise<boolean>;
+  setMiniMode?: (enabled: boolean) => Promise<boolean>;
+  getMiniMode?: () => Promise<boolean>;
+  sendPlayerState?: (state: { isPlaying: boolean; title?: string }) => void;
+  onMiniModeChange?: (cb: (isMini: boolean) => void) => () => void;
+  onTrayCommand?: (cb: (cmd: "toggle-play" | "skip-back" | "skip-forward") => void) => () => void;
+}
+
+declare global {
+  interface Window {
+    storytelDesktop?: StorytelDesktopBridge;
+  }
+}
 
 export interface PlayingBook {
   id: string;
@@ -42,6 +59,10 @@ interface PlayerContextValue {
   isMuted: boolean;
   voiceBoost: boolean;
   silenceTrim: boolean;
+  ambienceSound: AmbienceSound;
+  ambienceVolume: number;
+  isElectronApp: boolean;
+  isElectronMini: boolean;
   chapters: BookChapter[];
   activeChapter: BookChapter | null;
   bookmarks: BookBookmark[];
@@ -56,6 +77,9 @@ interface PlayerContextValue {
   toggleMute: () => void;
   setVoiceBoost: (enabled: boolean) => void;
   setSilenceTrim: (enabled: boolean) => void;
+  setAmbienceSound: (sound: AmbienceSound) => void;
+  setAmbienceVolume: (vol: number) => void;
+  toggleElectronMini: () => Promise<void>;
   setSleepMinutes: (minutes: number | null) => void;
   setSleepEndOfChapter: () => void;
   jumpToChapter: (chapter: BookChapter) => void;
@@ -73,6 +97,8 @@ const VOL_STORAGE_KEY = "st_studio_volume";
 const LAST_PLAYED_STORAGE_KEY = "st_studio_last_played";
 const VOICE_BOOST_KEY = "st_studio_voice_boost";
 const SILENCE_TRIM_KEY = "st_studio_silence_trim";
+const AMBIENCE_SOUND_KEY = "st_studio_ambience_sound";
+const AMBIENCE_VOL_KEY = "st_studio_ambience_vol";
 
 export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const audioRef = useRef<HTMLAudioElement | null>(null);
@@ -86,10 +112,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
   const [isMuted, setIsMuted] = useState(false);
   const [voiceBoost, setVoiceBoostState] = useState(false);
   const [silenceTrim, setSilenceTrimState] = useState(false);
+  const [ambienceSound, setAmbienceSoundState] = useState<AmbienceSound>("off");
+  const [ambienceVolume, setAmbienceVolumeState] = useState(0.35);
+  const [isElectronApp, setIsElectronApp] = useState(false);
+  const [isElectronMini, setIsElectronMini] = useState(false);
   const [chapters, setChapters] = useState<BookChapter[]>([]);
   const [bookmarks, setBookmarks] = useState<BookBookmark[]>([]);
   const [sleepTimer, setSleepTimer] = useState<SleepTimerMode>({ type: "off" });
   const [error, setError] = useState<string | null>(null);
+
+  const ambienceRef = useRef<AmbienceEngine | null>(null);
 
   const audioCtxRef = useRef<AudioContext | null>(null);
   const sourceNodeRef = useRef<MediaElementAudioSourceNode | null>(null);
@@ -115,9 +147,107 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (savedVol >= 0 && savedVol <= 1) setVolumeState(savedVol);
       if (localStorage.getItem(VOICE_BOOST_KEY) === "1") setVoiceBoostState(true);
       if (localStorage.getItem(SILENCE_TRIM_KEY) === "1") setSilenceTrimState(true);
+      const savedAmbVol = parseFloat(localStorage.getItem(AMBIENCE_VOL_KEY) || "0.35");
+      if (!Number.isNaN(savedAmbVol) && savedAmbVol >= 0 && savedAmbVol <= 1) {
+        setAmbienceVolumeState(savedAmbVol);
+      }
+      const savedAmb = localStorage.getItem(AMBIENCE_SOUND_KEY) as AmbienceSound | null;
+      if (savedAmb && ["off", "rain", "fireplace", "library", "train"].includes(savedAmb)) {
+        setAmbienceSoundState(savedAmb);
+      }
     } catch {
       // ignore
     }
+  }, []);
+
+  // Initialize & sync AmbienceEngine
+  useEffect(() => {
+    if (!ambienceRef.current) {
+      ambienceRef.current = new AmbienceEngine();
+    }
+    return () => {
+      ambienceRef.current?.destroy();
+      ambienceRef.current = null;
+    };
+  }, []);
+
+  const setAmbienceSound = useCallback((sound: AmbienceSound) => {
+    setAmbienceSoundState(sound);
+    ambienceRef.current?.setSound(sound);
+    try {
+      localStorage.setItem(AMBIENCE_SOUND_KEY, sound);
+    } catch {}
+  }, []);
+
+  const setAmbienceVolume = useCallback((vol: number) => {
+    const clamped = Math.max(0, Math.min(1, vol));
+    setAmbienceVolumeState(clamped);
+    ambienceRef.current?.setVolume(clamped);
+    try {
+      localStorage.setItem(AMBIENCE_VOL_KEY, String(clamped));
+    } catch {}
+  }, []);
+
+  useEffect(() => {
+    ambienceRef.current?.setVolume(ambienceVolume);
+  }, [ambienceVolume]);
+
+  useEffect(() => {
+    if (ambienceSound !== "off") {
+      ambienceRef.current?.setSound(ambienceSound);
+    }
+  }, [ambienceSound]);
+
+  // Electron Desktop bridge (Mini Mode & Tray commands)
+  useEffect(() => {
+    const bridge = typeof window !== "undefined" ? window.storytelDesktop : undefined;
+    if (!bridge?.isElectron) return;
+    setIsElectronApp(true);
+    void bridge.getMiniMode?.().then((v) => setIsElectronMini(Boolean(v))).catch(() => {});
+    const unsubMini = bridge.onMiniModeChange?.((v) => setIsElectronMini(v));
+    const unsubTray = bridge.onTrayCommand?.((cmd) => {
+      if (cmd === "toggle-play") {
+        const audio = audioRef.current;
+        if (!audio || !currentBookRef.current) return;
+        if (audio.paused) void audio.play().catch(() => {});
+        else {
+          audio.pause();
+          void syncPositionNow();
+        }
+      } else if (cmd === "skip-back") {
+        const audio = audioRef.current;
+        if (audio) {
+          const next = Math.max(0, (audio.currentTime || 0) - 15);
+          audio.currentTime = next;
+          setCurrentTime(next);
+        }
+      } else if (cmd === "skip-forward") {
+        const audio = audioRef.current;
+        if (audio) {
+          const next = Math.min(audio.duration || (audio.currentTime || 0) + 15, (audio.currentTime || 0) + 15);
+          audio.currentTime = next;
+          setCurrentTime(next);
+        }
+      }
+    });
+    return () => {
+      unsubMini?.();
+      unsubTray?.();
+    };
+  }, []);
+
+  useEffect(() => {
+    window.storytelDesktop?.sendPlayerState?.({
+      isPlaying,
+      title: currentBook?.title || "",
+    });
+  }, [isPlaying, currentBook?.title]);
+
+  const toggleElectronMini = useCallback(async () => {
+    const bridge = window.storytelDesktop;
+    if (!bridge?.toggleMiniMode) return;
+    const next = await bridge.toggleMiniMode();
+    setIsElectronMini(Boolean(next));
   }, []);
 
   const setVoiceBoost = useCallback((enabled: boolean) => {
@@ -448,9 +578,16 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => window.removeEventListener("beforeunload", handleUnload);
   }, []);
 
-  // Sleep timer ticker
+  // Sleep timer ticker with Soft Fade-out (last 10s linear attenuation)
   useEffect(() => {
     if (sleepTimer.type === "off") return;
+
+    const restoreVolumes = () => {
+      if (audioRef.current) {
+        audioRef.current.volume = isMuted ? 0 : volume;
+      }
+      ambienceRef.current?.setVolume(ambienceVolume);
+    };
 
     if (sleepTimer.type === "countdown") {
       const timer = setInterval(() => {
@@ -458,8 +595,22 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           0,
           Math.ceil((sleepTimer.endsAt - Date.now()) / 1000),
         );
+
+        // Soft fade-out during the final 10 seconds
+        if (remaining > 0 && remaining <= 10) {
+          const factor = remaining / 10;
+          if (audioRef.current && !isMuted) {
+            audioRef.current.volume = Math.max(0, volume * factor);
+          }
+          ambienceRef.current?.setVolume(ambienceVolume * factor);
+        }
+
         if (remaining <= 0) {
           audioRef.current?.pause();
+          restoreVolumes();
+          if (ambienceSound !== "off") {
+            setAmbienceSound("off");
+          }
           void syncPositionNow();
           setSleepTimer({ type: "off" });
         } else {
@@ -470,7 +621,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           );
         }
       }, 1000);
-      return () => clearInterval(timer);
+      return () => {
+        clearInterval(timer);
+        restoreVolumes();
+      };
     }
 
     if (
@@ -478,11 +632,33 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       activeChapter &&
       activeChapter.index !== sleepTimer.chapterIndex
     ) {
-      audioRef.current?.pause();
-      void syncPositionNow();
-      setSleepTimer({ type: "off" });
+      // Quick 2-second soft fade-out at chapter end
+      ambienceRef.current?.fadeOut(2);
+      const steps = 10;
+      let step = 0;
+      const startVol = isMuted ? 0 : volume;
+      const fadeTimer = setInterval(() => {
+        step++;
+        if (audioRef.current) {
+          audioRef.current.volume = Math.max(0, startVol * (1 - step / steps));
+        }
+        if (step >= steps) {
+          clearInterval(fadeTimer);
+          audioRef.current?.pause();
+          restoreVolumes();
+          if (ambienceSound !== "off") {
+            setAmbienceSound("off");
+          }
+          void syncPositionNow();
+          setSleepTimer({ type: "off" });
+        }
+      }, 200);
+      return () => {
+        clearInterval(fadeTimer);
+        restoreVolumes();
+      };
     }
-  }, [sleepTimer, activeChapter, syncPositionNow]);
+  }, [sleepTimer, activeChapter, syncPositionNow, volume, isMuted, ambienceVolume, ambienceSound, setAmbienceSound]);
 
   const playBook = useCallback(
     async (book: PlayingBook, startSeconds?: number) => {
@@ -793,6 +969,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         isMuted,
         voiceBoost,
         silenceTrim,
+        ambienceSound,
+        ambienceVolume,
+        isElectronApp,
+        isElectronMini,
         chapters,
         activeChapter,
         bookmarks,
@@ -807,6 +987,9 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         toggleMute,
         setVoiceBoost,
         setSilenceTrim,
+        setAmbienceSound,
+        setAmbienceVolume,
+        toggleElectronMini,
         setSleepMinutes,
         setSleepEndOfChapter,
         jumpToChapter,

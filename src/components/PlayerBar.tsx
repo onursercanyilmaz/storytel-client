@@ -7,11 +7,14 @@ import {
   BookMarked,
   ChevronDown,
   ChevronUp,
+  CloudRain,
   Gauge,
   ListMusic,
   Loader2,
+  Maximize2,
   Moon,
   Pause,
+  PictureInPicture2,
   Play,
   RotateCcw,
   RotateCw,
@@ -23,7 +26,9 @@ import {
 import { usePlayer } from "./PlayerContext";
 import { usePreferences } from "./PreferencesContext";
 import { formatTime } from "@/lib/format";
+import type { AmbienceSound } from "@/lib/ambience";
 import BookVocabPanel from "./BookVocabPanel";
+import { useFloatingMiniPlayer } from "./MiniPlayerWindow";
 
 interface PlayerBarProps {
   onOpenBookDetail: (bookId: string) => void;
@@ -31,9 +36,16 @@ interface PlayerBarProps {
 
 const SPEED_PRESETS = [0.75, 1.0, 1.25, 1.5, 1.75, 2.0, 2.5];
 const SLEEP_PRESETS = [5, 10, 15, 30, 45, 60];
+const AMBIENCE_PRESETS: { id: AmbienceSound; icon: string; labelTr: string; labelEn: string }[] = [
+  { id: "off", icon: "🔇", labelTr: "Kapalı", labelEn: "Off" },
+  { id: "rain", icon: "🌧️", labelTr: "Yağmur", labelEn: "Rain" },
+  { id: "fireplace", icon: "🔥", labelTr: "Şömine", labelEn: "Fireplace" },
+  { id: "library", icon: "📚", labelTr: "Kütüphane", labelEn: "Library" },
+  { id: "train", icon: "🚂", labelTr: "Tren", labelEn: "Train" },
+];
 
 export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
-  const { t } = usePreferences();
+  const { lang, t } = usePreferences();
   const {
     currentBook,
     isPlaying,
@@ -45,6 +57,10 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
     isMuted,
     voiceBoost,
     silenceTrim,
+    ambienceSound,
+    ambienceVolume,
+    isElectronApp,
+    isElectronMini,
     chapters,
     activeChapter,
     bookmarks,
@@ -58,6 +74,9 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
     toggleMute,
     setVoiceBoost,
     setSilenceTrim,
+    setAmbienceSound,
+    setAmbienceVolume,
+    toggleElectronMini,
     setSleepMinutes,
     setSleepEndOfChapter,
     jumpToChapter,
@@ -65,9 +84,11 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
     deleteBookmark,
   } = usePlayer();
 
+  const { isMiniOpen, openOrToggleMini, portalElement } = useFloatingMiniPlayer();
+
   const [expanded, setExpanded] = useState(false);
   const [openSheet, setOpenSheet] = useState<
-    "none" | "speed" | "sleep" | "chapters" | "bookmarks" | "vocab"
+    "none" | "speed" | "sleep" | "ambience" | "chapters" | "bookmarks" | "vocab"
   >("none");
   const [bookmarkNote, setBookmarkNote] = useState("");
   const [savingBookmark, setSavingBookmark] = useState(false);
@@ -119,6 +140,95 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
   const progressPct =
     duration > 0 ? Math.min(100, (currentTime / duration) * 100) : 0;
 
+  if (isElectronApp && isElectronMini) {
+    return (
+      <div className="fixed inset-0 z-50 st-bg flex flex-col justify-between p-3.5 select-none">
+        <div className="flex items-center gap-3 min-w-0">
+          {currentBook.coverUrl ? (
+            <img
+              src={currentBook.coverUrl}
+              alt={currentBook.title}
+              className="w-11 h-11 rounded-xl object-cover shrink-0 shadow"
+            />
+          ) : (
+            <div className="w-11 h-11 rounded-xl st-surface-alt shrink-0" />
+          )}
+          <div className="min-w-0 flex-1">
+            <div className="text-xs font-bold st-ink truncate">{currentBook.title}</div>
+            <div className="text-[11px] st-muted truncate">
+              {activeChapter?.title || currentBook.authors}
+              {ambienceSound !== "off" ? ` · ${ambienceSound}` : ""}
+            </div>
+          </div>
+          <button
+            type="button"
+            onClick={() => void toggleElectronMini()}
+            title={lang === "tr" ? "Normal Pencereye Dön" : "Restore Window"}
+            className="p-1.5 rounded-full st-surface border st-border st-muted hover:text-[#FF5500] transition cursor-pointer shrink-0"
+          >
+            <Maximize2 className="w-3.5 h-3.5" />
+          </button>
+        </div>
+
+        <div className="space-y-1">
+          <div className="relative flex items-center h-3">
+            <div className="w-full h-1 st-surface-alt rounded-full overflow-hidden">
+              <div
+                className="h-full bg-[#FF5500] rounded-full"
+                style={{ width: `${progressPct}%` }}
+              />
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={duration || 100}
+              step={1}
+              value={Math.min(currentTime, duration || 100)}
+              onChange={(e) => seek(parseFloat(e.target.value))}
+              className="absolute inset-0 w-full opacity-0 cursor-pointer"
+            />
+          </div>
+          <div className="flex justify-between text-[10px] font-mono st-muted tabular-nums">
+            <span>{formatTime(currentTime)}</span>
+            <span>-{formatTime(Math.max(0, duration - currentTime))}</span>
+          </div>
+        </div>
+
+        <div className="flex items-center justify-center gap-6">
+          <button
+            type="button"
+            onClick={() => skip(-15)}
+            className="p-1.5 st-ink hover:text-[#FF5500] transition relative cursor-pointer"
+            title="15 sn geri"
+          >
+            <RotateCcw className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={togglePlay}
+            className="w-9 h-9 rounded-full st-accent-bg text-white flex items-center justify-center shadow-md shadow-[#FF5500]/30 cursor-pointer"
+          >
+            {isBuffering ? (
+              <Loader2 className="w-4 h-4 animate-spin" />
+            ) : isPlaying ? (
+              <Pause className="w-4 h-4 fill-current" />
+            ) : (
+              <Play className="w-4 h-4 fill-current ml-0.5" />
+            )}
+          </button>
+          <button
+            type="button"
+            onClick={() => skip(15)}
+            className="p-1.5 st-ink hover:text-[#FF5500] transition relative cursor-pointer"
+            title="15 sn ileri"
+          >
+            <RotateCw className="w-4 h-4" />
+          </button>
+        </div>
+      </div>
+    );
+  }
+
   const handleAddBookmark = async (e: React.FormEvent) => {
     e.preventDefault();
     setSavingBookmark(true);
@@ -130,7 +240,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
   };
 
   const toggleSheet = (
-    name: "speed" | "sleep" | "chapters" | "bookmarks" | "vocab",
+    name: "speed" | "sleep" | "ambience" | "chapters" | "bookmarks" | "vocab",
   ) => {
     setOpenSheet((prev) => (prev === name ? "none" : name));
   };
@@ -169,6 +279,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
           <h3 className="text-sm font-bold st-ink">
             {openSheet === "speed" && t("player.speed")}
             {openSheet === "sleep" && t("player.sleep")}
+            {openSheet === "ambience" && (lang === "tr" ? "Ambiyans Mikseri" : "Ambience Mixer")}
             {openSheet === "chapters" && `${t("player.chapters")} (${chapters.length})`}
             {openSheet === "bookmarks" && `${t("player.bookmarks")} (${bookmarks.length})`}
           </h3>
@@ -287,6 +398,50 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
                 Bölüm Sonunda Durdur
               </button>
             )}
+          </div>
+        )}
+
+        {openSheet === "ambience" && (
+          <div className="space-y-4">
+            <div className="grid grid-cols-2 gap-2">
+              {AMBIENCE_PRESETS.map((preset) => (
+                <button
+                  key={preset.id}
+                  type="button"
+                  onClick={() => setAmbienceSound(preset.id)}
+                  className={`px-3 py-2.5 rounded-xl text-xs font-semibold flex items-center gap-2 border transition cursor-pointer ${
+                    ambienceSound === preset.id
+                      ? "st-accent-soft border-[#FF5500]/50 text-[#FF5500]"
+                      : "st-bg st-border st-ink hover:border-[#FF5500]/40"
+                  }`}
+                >
+                  <span>{preset.icon}</span>
+                  <span>{lang === "tr" ? preset.labelTr : preset.labelEn}</span>
+                </button>
+              ))}
+            </div>
+            <div className="space-y-1.5 pt-2 border-t st-border">
+              <div className="flex items-center justify-between text-xs st-muted">
+                <span>{lang === "tr" ? "Ambiyans Seviyesi" : "Ambience Level"}</span>
+                <span className="font-mono font-bold text-[#FF5500]">
+                  {Math.round(ambienceVolume * 100)}%
+                </span>
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.05}
+                value={ambienceVolume}
+                onChange={(e) => setAmbienceVolume(parseFloat(e.target.value))}
+                className="w-full audio-slider"
+              />
+            </div>
+            <p className="text-[11px] st-muted leading-snug">
+              {lang === "tr"
+                ? "Web Audio API ile gerçek zamanlı üretilir; dosya indirmez ve uyku zamanlayıcısında yumuşakça kısılır."
+                : "Synthesized in real time via Web Audio API; zero audio files and fades out smoothly with the sleep timer."}
+            </p>
           </div>
         )}
 
@@ -414,16 +569,36 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
               </div>
             )}
           </div>
-          <button
-            type="button"
-            onClick={() => {
-              setExpanded(false);
-              onOpenBookDetail(currentBook.id);
-            }}
-            className="px-3.5 py-1.5 rounded-full st-surface border st-border text-xs font-semibold st-ink hover:text-[#FF5500] transition cursor-pointer"
-          >
-            Kitap Detayı
-          </button>
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => void openOrToggleMini()}
+              className={`p-2 rounded-full st-surface border st-border transition cursor-pointer ${
+                isMiniOpen ? "text-[#FF5500]" : "st-ink hover:text-[#FF5500]"
+              }`}
+              title={
+                isElectronApp
+                  ? lang === "tr"
+                    ? "Mini Oynatıcı (Üstte Tut)"
+                    : "Mini Player (Always on Top)"
+                  : lang === "tr"
+                    ? "Yüzen Mini Oynatıcı (PiP)"
+                    : "Floating Mini Player (PiP)"
+              }
+            >
+              <PictureInPicture2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                setExpanded(false);
+                onOpenBookDetail(currentBook.id);
+              }}
+              className="px-3.5 py-1.5 rounded-full st-surface border st-border text-xs font-semibold st-ink hover:text-[#FF5500] transition cursor-pointer"
+            >
+              Kitap Detayı
+            </button>
+          </div>
         </div>
 
         {/* Center Cover & Controls */}
@@ -515,9 +690,9 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
           </div>
         </div>
 
-        {/* Classic Storytel 5-Button Bottom Bar */}
-        <div className="relative z-10 max-w-lg w-full mx-auto px-6 pb-8 pt-4">
-          <div className="grid grid-cols-5 gap-1.5 st-surface border st-border rounded-full p-2 shadow-lg">
+        {/* Classic Storytel Bottom Bar */}
+        <div className="relative z-10 max-w-xl w-full mx-auto px-6 pb-8 pt-4">
+          <div className="grid grid-cols-6 gap-1.5 st-surface border st-border rounded-full p-2 shadow-lg">
             <button
               type="button"
               onClick={() => toggleSheet("speed")}
@@ -574,6 +749,18 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
             </button>
             <button
               type="button"
+              onClick={() => toggleSheet("ambience")}
+              className={`py-2 rounded-full flex flex-col items-center gap-0.5 text-[11px] font-semibold transition cursor-pointer ${
+                openSheet === "ambience" || ambienceSound !== "off"
+                  ? "text-[#FF5500]"
+                  : "st-muted hover:text-[#FF5500]"
+              }`}
+            >
+              <CloudRain className="w-4 h-4" />
+              <span>{lang === "tr" ? "Ambiyans" : "Ambience"}</span>
+            </button>
+            <button
+              type="button"
               onClick={() => toggleSheet("vocab")}
               className={`py-2 rounded-full flex flex-col items-center gap-0.5 text-[11px] font-semibold transition cursor-pointer relative ${
                 openSheet === "vocab"
@@ -595,6 +782,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
         </div>
 
         {renderUtilitySheet()}
+        {portalElement}
       </div>
     );
   }
@@ -799,6 +987,40 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
 
           <button
             type="button"
+            onClick={() => toggleSheet("ambience")}
+            className={`p-2 rounded-full transition cursor-pointer ${
+              openSheet === "ambience" || ambienceSound !== "off"
+                ? "st-accent-soft text-[#FF5500]"
+                : "st-muted hover:text-[#FF5500]"
+            }`}
+            title={lang === "tr" ? "Ambiyans Mikseri" : "Ambience Mixer"}
+          >
+            <CloudRain className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void openOrToggleMini()}
+            className={`p-2 rounded-full transition cursor-pointer ${
+              isMiniOpen
+                ? "st-accent-soft text-[#FF5500]"
+                : "st-muted hover:text-[#FF5500]"
+            }`}
+            title={
+              isElectronApp
+                ? lang === "tr"
+                  ? "Mini Oynatıcı (Üstte Tut)"
+                  : "Mini Player (Always on Top)"
+                : lang === "tr"
+                  ? "Yüzen Mini Oynatıcı (PiP)"
+                  : "Floating Mini Player (PiP)"
+            }
+          >
+            <PictureInPicture2 className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
             onClick={() => setExpanded(true)}
             className="p-2 rounded-full st-muted hover:text-[#FF5500] cursor-pointer"
             title="Tam ekran oynatıcı"
@@ -807,6 +1029,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
           </button>
         </div>
       </div>
+      {portalElement}
     </div>
   );
 }

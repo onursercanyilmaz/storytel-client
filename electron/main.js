@@ -1,4 +1,4 @@
-const { app, BrowserWindow, Menu, Tray, dialog, nativeImage, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = require("electron");
 const path = require("path");
 const http = require("http");
 const https = require("https");
@@ -7,6 +7,9 @@ const fs = require("fs");
 let mainWindow = null;
 let tray = null;
 let isQuitting = false;
+let isMiniMode = false;
+let savedNormalBounds = null;
+let playerState = { isPlaying: false, title: "" };
 let serverProcess = null;
 const PORT = 38421;
 const SERVER_URL = `http://127.0.0.1:${PORT}`;
@@ -89,6 +92,7 @@ function createMainWindow() {
       nodeIntegration: false,
       contextIsolation: true,
       sandbox: true,
+      preload: path.join(__dirname, "preload.js"),
     },
   });
 
@@ -128,33 +132,98 @@ function getAppIconPath() {
   return candidates[1];
 }
 
+function setMiniMode(enable) {
+  if (!mainWindow) return false;
+  const next = Boolean(enable);
+  if (next === isMiniMode) return isMiniMode;
+
+  if (next) {
+    savedNormalBounds = mainWindow.getBounds();
+    isMiniMode = true;
+    mainWindow.setMinimumSize(340, 140);
+    mainWindow.setSize(400, 164, true);
+    mainWindow.setAlwaysOnTop(true, "floating");
+    mainWindow.show();
+    mainWindow.focus();
+  } else {
+    isMiniMode = false;
+    mainWindow.setAlwaysOnTop(false);
+    mainWindow.setMinimumSize(960, 640);
+    if (savedNormalBounds) {
+      mainWindow.setBounds(savedNormalBounds, true);
+    } else {
+      mainWindow.setSize(1280, 860, true);
+      mainWindow.center();
+    }
+  }
+
+  mainWindow.webContents.send("desktop:mini-mode-changed", isMiniMode);
+  updateTrayMenu();
+  return isMiniMode;
+}
+
+function updateTrayMenu() {
+  if (!tray) return;
+  const playLabel = playerState.isPlaying ? "⏸ Duraklat" : "▶ Oynat";
+  const miniLabel = isMiniMode ? "⤢ Normal Pencereye Dön" : "🗖 Mini Oynatıcı (Üstte)";
+  const titleLine = playerState.title ? `📖 ${playerState.title.slice(0, 34)}` : "Storytel Client";
+
+  const menu = Menu.buildFromTemplate([
+    { label: titleLine, enabled: false },
+    { type: "separator" },
+    {
+      label: playLabel,
+      click: () => mainWindow?.webContents.send("desktop:tray-command", "toggle-play"),
+    },
+    {
+      label: "↺ 15 sn Geri",
+      click: () => mainWindow?.webContents.send("desktop:tray-command", "skip-back"),
+    },
+    {
+      label: "↻ 15 sn İleri",
+      click: () => mainWindow?.webContents.send("desktop:tray-command", "skip-forward"),
+    },
+    { type: "separator" },
+    {
+      label: miniLabel,
+      click: () => {
+        if (!mainWindow) createMainWindow();
+        setMiniMode(!isMiniMode);
+      },
+    },
+    {
+      label: "Storytel Client'ı Göster",
+      click: () => {
+        if (mainWindow) {
+          mainWindow.show();
+          mainWindow.focus();
+        } else {
+          createMainWindow();
+        }
+      },
+    },
+    { type: "separator" },
+    {
+      label: "Çıkış",
+      click: () => {
+        isQuitting = true;
+        app.quit();
+      },
+    },
+  ]);
+  tray.setContextMenu(menu);
+  tray.setToolTip(
+    playerState.title
+      ? `Storytel Client — ${playerState.title}`
+      : "Storytel Client",
+  );
+}
+
 function createTray() {
   try {
     const icon = nativeImage.createFromPath(getAppIconPath()).resize({ width: 16, height: 16 });
     tray = new Tray(icon);
-    tray.setToolTip("Storytel Client");
-    const menu = Menu.buildFromTemplate([
-      {
-        label: "Storytel Client'ı Göster",
-        click: () => {
-          if (mainWindow) {
-            mainWindow.show();
-            mainWindow.focus();
-          } else {
-            createMainWindow();
-          }
-        },
-      },
-      { type: "separator" },
-      {
-        label: "Çıkış",
-        click: () => {
-          isQuitting = true;
-          app.quit();
-        },
-      },
-    ]);
-    tray.setContextMenu(menu);
+    updateTrayMenu();
     tray.on("click", () => {
       if (mainWindow) {
         if (mainWindow.isVisible()) mainWindow.focus();
@@ -168,6 +237,19 @@ function createTray() {
     console.warn("[Electron] Tray init skipped:", err?.message || err);
   }
 }
+
+ipcMain.handle("desktop:toggle-mini-mode", () => setMiniMode(!isMiniMode));
+ipcMain.handle("desktop:set-mini-mode", (_e, enable) => setMiniMode(enable));
+ipcMain.handle("desktop:get-mini-mode", () => isMiniMode);
+ipcMain.on("desktop:player-state", (_e, state) => {
+  if (state && typeof state === "object") {
+    playerState = {
+      isPlaying: Boolean(state.isPlaying),
+      title: typeof state.title === "string" ? state.title : "",
+    };
+    updateTrayMenu();
+  }
+});
 
 function checkForUpdates() {
   try {

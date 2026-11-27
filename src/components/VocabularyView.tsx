@@ -208,6 +208,37 @@ export default function VocabularyView() {
   );
   const activeCard = studyDeck[cardIdx % Math.max(1, studyDeck.length)] ?? null;
 
+  // Keyboard shortcuts in SM-2 Flashcard mode: Space/Enter flip, 1-4 rate, S pronounce
+  useEffect(() => {
+    if (!flashcardMode || !activeCard) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      const tag = (e.target as HTMLElement)?.tagName;
+      if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
+
+      if (e.code === "Space" || e.code === "Enter") {
+        e.preventDefault();
+        setFlipped((f) => !f);
+      } else if (e.key === "1") {
+        e.preventDefault();
+        void handleSrsReview(activeCard, 0);
+      } else if (e.key === "2") {
+        e.preventDefault();
+        void handleSrsReview(activeCard, 2);
+      } else if (e.key === "3") {
+        e.preventDefault();
+        void handleSrsReview(activeCard, 3);
+      } else if (e.key === "4") {
+        e.preventDefault();
+        void handleSrsReview(activeCard, 5);
+      } else if (e.key === "s" || e.key === "S") {
+        e.preventDefault();
+        speak(activeCard.word);
+      }
+    };
+    window.addEventListener("keydown", onKeyDown);
+    return () => window.removeEventListener("keydown", onKeyDown);
+  });
+
   if (loading) {
     return (
       <div className="py-20 flex justify-center">
@@ -335,6 +366,18 @@ export default function VocabularyView() {
       {/* Flashcard Practice Mode */}
       {flashcardMode && activeCard ? (
         <div className="max-w-lg mx-auto py-4 space-y-4">
+          <div className="flex items-center justify-between text-xs st-muted px-1">
+            <span>
+              {lang === "tr" ? "Kart" : "Card"} {(cardIdx % studyDeck.length) + 1} / {studyDeck.length}
+            </span>
+            <span>
+              {activeCard.srsInterval
+                ? `${lang === "tr" ? "Mevcut aralık" : "Interval"}: ${activeCard.srsInterval}g · Ease: ${(activeCard.srsEase ?? 2.5).toFixed(2)}`
+                : lang === "tr"
+                  ? "Yeni kart (SM-2)"
+                  : "New card (SM-2)"}
+            </span>
+          </div>
           <div
             onClick={() => setFlipped((f) => !f)}
             className="min-h-[260px] rounded-3xl st-surface border-2 border-[#FF5500]/40 p-8 flex flex-col items-center justify-center text-center cursor-pointer shadow-xl transition hover:border-[#FF5500]"
@@ -432,6 +475,11 @@ export default function VocabularyView() {
               </button>
             </div>
           </div>
+          <p className="text-[11px] st-muted text-center">
+            {lang === "tr"
+              ? "Kısayollar: Space (Çevir) · 1 Tekrar · 2 Zor · 3 İyi · 4 Kolay · S Seslendir"
+              : "Shortcuts: Space (Flip) · 1 Again · 2 Hard · 3 Good · 4 Easy · S Pronounce"}
+          </p>
         </div>
       ) : (
         <>
