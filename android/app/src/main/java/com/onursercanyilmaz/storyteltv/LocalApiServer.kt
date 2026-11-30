@@ -4,6 +4,7 @@ import android.content.Context
 import android.content.res.AssetManager
 import org.json.JSONArray
 import org.json.JSONObject
+import android.util.Base64
 import java.io.BufferedInputStream
 import java.io.ByteArrayOutputStream
 import java.io.File
@@ -11,11 +12,15 @@ import java.io.InputStream
 import java.io.OutputStream
 import java.io.RandomAccessFile
 import java.net.HttpURLConnection
+import java.net.Inet4Address
 import java.net.InetAddress
+import java.net.NetworkInterface
 import java.net.ServerSocket
 import java.net.Socket
 import java.net.URL
 import java.net.URLDecoder
+import java.security.MessageDigest
+import java.security.SecureRandom
 import java.util.UUID
 import java.util.concurrent.ConcurrentHashMap
 import java.util.concurrent.Executors
@@ -45,6 +50,25 @@ class LocalApiServer(
     @Volatile
     var ssoError: String = ""
 
+    private val pairLock = Any()
+    private var pairServerSocket: ServerSocket? = null
+    @Volatile
+    private var pairRunning = false
+    @Volatile
+    private var pairToken: String = ""
+    @Volatile
+    private var pairState: String = "idle"
+    @Volatile
+    private var pairUrl: String = ""
+    @Volatile
+    private var pairQrSvg: String = ""
+    @Volatile
+    private var pairEmail: String = ""
+    @Volatile
+    private var pairAuthMode: String = ""
+    @Volatile
+    private var pairExpiresAtMs: Long = 0L
+
     var port: Int = 38421
         private set
 
@@ -72,6 +96,7 @@ class LocalApiServer(
 
     fun stop() {
         running = false
+        stopPairingServer("cancelled")
         try { serverSocket?.close() } catch (_: Exception) {}
         pool.shutdownNow()
     }
@@ -301,6 +326,29 @@ class LocalApiServer(
             path == "/api/auth/sso/cancel" && method == "POST" -> {
                 ssoState = "cancelled"
                 ssoMessage = ""
+                json(out, JSONObject().put("state", "cancelled"))
+            }
+
+            path == "/api/auth/tv-pair/start" && method == "POST" -> {
+                json(out, startPairingServer())
+            }
+
+            path == "/api/auth/tv-pair/status" -> {
+                if (pairState == "waiting" && System.currentTimeMillis() > pairExpiresAtMs) {
+                    stopPairingServer("expired")
+                }
+                json(out, JSONObject().apply {
+                    put("state", pairState)
+                    put("pairUrl", pairUrl)
+                    put("qrSvg", pairQrSvg)
+                    if (pairEmail.isNotEmpty()) put("email", pairEmail)
+                    if (pairAuthMode.isNotEmpty()) put("authMode", pairAuthMode)
+                    put("expiresInSec", maxOf(0L, (pairExpiresAtMs - System.currentTimeMillis()) / 1000L))
+                })
+            }
+
+            path == "/api/auth/tv-pair/cancel" && method == "POST" -> {
+                stopPairingServer("cancelled")
                 json(out, JSONObject().put("state", "cancelled"))
             }
 
@@ -1085,5 +1133,328 @@ class LocalApiServer(
             else -> "application/octet-stream"
         }
         writeResponse(out, 200, mime, bytes!!)
+    }
+
+    private fun startPairingServer(): JSONObject = synchronized(pairLock) {
+        stopPairingServerLocked("idle")
+
+        val tokenBytes = ByteArray(18).also { SecureRandom().nextBytes(it) }
+        val token = Base64.encodeToString(tokenBytes, Base64.URL_SAFE or Base64.NO_WRAP or Base64.NO_PADDING)
+        val ss = ServerSocket(0, 20, InetAddress.getByName("0.0.0.0"))
+        val lanIp = getLocalLanIpv4()
+        val pPort = ss.localPort
+        val url = "http://$lanIp:$pPort/?t=$token"
+        val svg = QrCode.encodeSvg(url, modulePx = 6)
+
+        pairToken = token
+        pairUrl = url
+        pairQrSvg = svg
+        pairState = "waiting"
+        pairEmail = ""
+        pairAuthMode = ""
+        pairExpiresAtMs = System.currentTimeMillis() + 10 * 60_000L
+        pairServerSocket = ss
+        pairRunning = true
+
+        thread(isDaemon = true, name = "storytel-tv-pair-http") {
+            while (pairRunning) {
+                if (System.currentTimeMillis() > pairExpiresAtMs) {
+                    stopPairingServer("expired")
+                    break
+                }
+                try {
+                    ss.soTimeout = 5000
+                    val client = ss.accept()
+                    pool.execute { handlePairClient(client) }
+                } catch (_: java.net.SocketTimeoutException) {
+                    continue
+                } catch (_: Exception) {
+                    if (!pairRunning) break
+                }
+            }
+        }
+
+        return JSONObject().apply {
+            put("state", pairState)
+            put("pairUrl", pairUrl)
+            put("qrSvg", pairQrSvg)
+            put("expiresInSec", 600)
+        }
+    }
+
+    private fun stopPairingServer(newState: String? = null) = synchronized(pairLock) {
+        stopPairingServerLocked(newState)
+    }
+
+    private fun stopPairingServerLocked(newState: String?) {
+        pairRunning = false
+        try { pairServerSocket?.close() } catch (_: Exception) {}
+        pairServerSocket = null
+        if (newState != null) pairState = newState
+    }
+
+    private fun getLocalLanIpv4(): String {
+        val candidates = mutableListOf<String>()
+        try {
+            val ifaces = NetworkInterface.getNetworkInterfaces() ?: return "127.0.0.1"
+            while (ifaces.hasMoreElements()) {
+                val iface = ifaces.nextElement()
+                if (!iface.isUp || iface.isLoopback || iface.isVirtual) continue
+                val addrs = iface.inetAddresses
+                while (addrs.hasMoreElements()) {
+                    val addr = addrs.nextElement()
+                    if (addr is Inet4Address && !addr.isLoopbackAddress) {
+                        val ip = addr.hostAddress ?: continue
+                        if (!ip.startsWith("169.254.")) candidates.add(ip)
+                    }
+                }
+            }
+        } catch (_: Exception) {}
+        return candidates.firstOrNull { it.startsWith("192.168.") }
+            ?: candidates.firstOrNull { it.startsWith("10.") }
+            ?: candidates.firstOrNull {
+                val parts = it.split('.').mapNotNull { p -> p.toIntOrNull() }
+                parts.size == 4 && parts[0] == 172 && parts[1] in 16..31
+            }
+            ?: candidates.firstOrNull()
+            ?: "127.0.0.1"
+    }
+
+    private fun isValidPairToken(provided: String?): Boolean {
+        if (provided.isNullOrEmpty() || pairToken.isEmpty() || !pairRunning) return false
+        if (System.currentTimeMillis() > pairExpiresAtMs) {
+            stopPairingServer("expired")
+            return false
+        }
+        return MessageDigest.isEqual(
+            provided.toByteArray(Charsets.UTF_8),
+            pairToken.toByteArray(Charsets.UTF_8)
+        )
+    }
+
+    private fun handlePairClient(socket: Socket) {
+        socket.use { sock ->
+            sock.soTimeout = 15000
+            val input = BufferedInputStream(sock.getInputStream())
+            val out = sock.getOutputStream()
+
+            val reqLine = readLine(input) ?: return
+            val parts = reqLine.split(' ')
+            if (parts.size < 2) return
+            val method = parts[0].uppercase()
+            val fullTarget = parts[1]
+            val qIdx = fullTarget.indexOf('?')
+            val rawPath = if (qIdx >= 0) fullTarget.substring(0, qIdx) else fullTarget
+            val query = parseQuery(if (qIdx >= 0) fullTarget.substring(qIdx + 1) else null)
+
+            val headers = linkedMapOf<String, String>()
+            while (true) {
+                val line = readLine(input) ?: break
+                if (line.isEmpty()) break
+                val colon = line.indexOf(':')
+                if (colon > 0) {
+                    headers[line.substring(0, colon).trim().lowercase()] = line.substring(colon + 1).trim()
+                }
+            }
+
+            val contentLen = headers["content-length"]?.toIntOrNull() ?: 0
+            val reqBody = if (contentLen > 0) readExact(input, minOf(contentLen, 256 * 1024)) else ByteArray(0)
+
+            if (!isValidPairToken(query["t"])) {
+                errorJson(out, "Geçersiz veya süresi dolmuş eşleştirme bağlantısı.", 403)
+                return
+            }
+
+            try {
+                when {
+                    (rawPath == "/" || rawPath == "/pair") && method == "GET" -> {
+                        val html = buildPairHtml(query["t"] ?: "")
+                        writeResponse(out, 200, "text/html; charset=utf-8", html.toByteArray(Charsets.UTF_8))
+                    }
+
+                    rawPath == "/pair/login" && method == "POST" -> {
+                        val b = parseJsonBody(reqBody)
+                        val email = b.optString("email", "").trim()
+                        val password = b.optString("password", "")
+                        if (!email.contains("@") || password.isEmpty()) {
+                            errorJson(out, "Geçerli bir e-posta ve şifre girin.", 400)
+                            return
+                        }
+                        val (jwt, sst) = StorytelApiClient.loginWithEmailPassword(email, password)
+                        store.saveLegacySession(email, jwt, sst)
+                        synchronized(pairLock) {
+                            pairEmail = email
+                            pairAuthMode = "legacy"
+                            stopPairingServerLocked("success")
+                        }
+                        json(out, JSONObject().put("ok", true).put("email", email).put("authMode", "legacy"))
+                    }
+
+                    rawPath == "/pair/session" && method == "POST" -> {
+                        val b = parseJsonBody(reqBody)
+                        val authMode = b.optString("authMode", "").trim()
+                        val topEmail = b.optString("email", "").trim()
+                        when (authMode) {
+                            "sso" -> {
+                                val sso = b.optJSONObject("sso") ?: run {
+                                    errorJson(out, "SSO oturum bilgisi eksik.", 400)
+                                    return
+                                }
+                                val storytelSession = sso.optString("storytelSession", "").trim()
+                                val refreshToken = sso.optString("firebaseRefreshToken", "").trim()
+                                val apiKey = sso.optString("firebaseApiKey", "").trim()
+                                val cid = sso.optString("cid", "").trim()
+                                val email = sso.optString("email", topEmail).trim()
+                                if (storytelSession.isEmpty() && refreshToken.isEmpty()) {
+                                    errorJson(out, "Geçersiz SSO oturumu.", 400)
+                                    return
+                                }
+                                val candidate = JSONObject().apply {
+                                    put("authMode", "sso")
+                                    put("email", email)
+                                    put("sso", JSONObject().apply {
+                                        put("storytelSession", storytelSession)
+                                        put("firebaseRefreshToken", refreshToken)
+                                        put("firebaseApiKey", apiKey)
+                                        put("email", email)
+                                        put("cid", cid)
+                                    })
+                                }
+                                StorytelApiClient.getBookshelf(candidate)
+                                store.saveSsoSession(email, storytelSession, refreshToken, apiKey, cid)
+                                synchronized(pairLock) {
+                                    pairEmail = email
+                                    pairAuthMode = "sso"
+                                    stopPairingServerLocked("success")
+                                }
+                                json(out, JSONObject().put("ok", true).put("email", email).put("authMode", "sso"))
+                            }
+
+                            "legacy" -> {
+                                val legacy = b.optJSONObject("legacy") ?: run {
+                                    errorJson(out, "Oturum bilgisi eksik.", 400)
+                                    return
+                                }
+                                val email = legacy.optString("email", topEmail).trim()
+                                val jwt = legacy.optString("jwt", "").trim()
+                                val sst = legacy.optString("singleSignToken", "").trim()
+                                if (jwt.isEmpty() && sst.isEmpty()) {
+                                    errorJson(out, "Geçersiz oturum jetonu.", 400)
+                                    return
+                                }
+                                val candidate = JSONObject().apply {
+                                    put("authMode", "legacy")
+                                    put("email", email)
+                                    put("legacy", JSONObject().apply {
+                                        put("email", email)
+                                        put("jwt", jwt)
+                                        put("singleSignToken", sst)
+                                    })
+                                }
+                                StorytelApiClient.getBookshelf(candidate)
+                                store.saveLegacySession(email, jwt, sst)
+                                synchronized(pairLock) {
+                                    pairEmail = email
+                                    pairAuthMode = "legacy"
+                                    stopPairingServerLocked("success")
+                                }
+                                json(out, JSONObject().put("ok", true).put("email", email).put("authMode", "legacy"))
+                            }
+
+                            else -> errorJson(out, "Desteklenmeyen authMode.", 400)
+                        }
+                    }
+
+                    else -> errorJson(out, "Bulunamadı.", 404)
+                }
+            } catch (e: StorytelUnauthorizedException) {
+                errorJson(out, e.message ?: "Storytel oturumu doğrulanamadı.", 401)
+            } catch (e: StorytelHttpException) {
+                errorJson(out, e.message ?: "Storytel hatası.", e.statusCode)
+            } catch (e: Exception) {
+                errorJson(out, e.message ?: "Eşleştirme hatası.", 500)
+            }
+        }
+    }
+
+    private fun buildPairHtml(token: String): String {
+        val safeToken = token.replace("\"", "").replace("<", "").replace(">", "")
+        return """<!doctype html>
+<html lang="tr">
+<head>
+<meta charset="utf-8"/>
+<meta name="viewport" content="width=device-width,initial-scale=1"/>
+<title>Storytel TV Giriş</title>
+<style>
+  body{margin:0;background:#141210;color:#FAF7F2;font-family:-apple-system,BlinkMacSystemFont,Segoe UI,Roboto,sans-serif;display:flex;min-height:100vh;align-items:center;justify-content:center;padding:20px;box-sizing:border-box}
+  .card{width:100%;max-width:420px;background:#1F1B18;border:1px solid rgba(255,255,255,.1);border-radius:24px;padding:28px;box-shadow:0 20px 60px rgba(0,0,0,.5)}
+  .badge{display:inline-flex;align-items:center;gap:8px;font-weight:700;color:#FF5A1F;font-size:15px;margin-bottom:12px}
+  h1{font-size:22px;margin:0 0 8px}
+  p{font-size:14px;color:#B8AFA6;line-height:1.5;margin:0 0 18px}
+  label{display:block;font-size:12px;color:#B8AFA6;margin-bottom:6px;font-weight:600}
+  input{width:100%;box-sizing:border-box;padding:12px 14px;border-radius:14px;border:1px solid rgba(255,255,255,.15);background:#141210;color:#FAF7F2;font-size:15px;margin-bottom:14px;outline:none}
+  input:focus{border-color:#FF5A1F}
+  button{width:100%;padding:13px;border-radius:999px;border:0;background:#FF5A1F;color:#fff;font-size:15px;font-weight:700;cursor:pointer}
+  button:disabled{opacity:.55}
+  .msg{margin-top:14px;padding:12px;border-radius:14px;font-size:13px;display:none}
+  .err{background:rgba(239,68,68,.14);border:1px solid rgba(239,68,68,.4);color:#FCA5A5}
+  .ok{background:rgba(16,185,129,.14);border:1px solid rgba(16,185,129,.4);color:#6EE7B7}
+  .note{margin-top:20px;padding-top:16px;border-top:1px solid rgba(255,255,255,.08);font-size:12px;color:#9C9288;line-height:1.5}
+</style>
+</head>
+<body>
+  <div class="card">
+    <div class="badge">Storytel Android TV</div>
+    <h1>TV'ye Giriş Yap</h1>
+    <p>E-posta ve şifrenizle telefonunuzdan giriş yapın; oturum doğrudan aynı Wi-Fi üzerindeki TV'nize aktarılır.</p>
+    <form id="f">
+      <label for="email">Storytel E-posta</label>
+      <input id="email" type="email" autocomplete="email" required placeholder="ornek@mail.com"/>
+      <label for="pw">Şifre</label>
+      <input id="pw" type="password" autocomplete="current-password" required placeholder="••••••••"/>
+      <button id="btn" type="submit">TV'de Oturum Aç</button>
+    </form>
+    <div id="err" class="msg err"></div>
+    <div id="ok" class="msg ok"></div>
+    <div class="note">
+      <strong>Google ile giriş yapanlar:</strong> Bilgisayardaki <em>storytel-client</em> uygulamasında Profil menüsünden <strong>"TV'ye Bağla (QR / Wi-Fi)"</strong> seçeneğine bu sayfanın adresini yapıştırarak Google SSO oturumunuzu şifre girmeden TV'ye aktarabilirsiniz.
+    </div>
+  </div>
+<script>
+const token = "$safeToken";
+const f = document.getElementById("f");
+const btn = document.getElementById("btn");
+const err = document.getElementById("err");
+const ok = document.getElementById("ok");
+f.addEventListener("submit", async (e) => {
+  e.preventDefault();
+  err.style.display = "none";
+  ok.style.display = "none";
+  btn.disabled = true;
+  btn.textContent = "Bağlanıyor...";
+  try {
+    const res = await fetch("/pair/login?t=" + encodeURIComponent(token), {
+      method: "POST",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({
+        email: document.getElementById("email").value.trim(),
+        password: document.getElementById("pw").value
+      })
+    });
+    const data = await res.json();
+    if (!res.ok) throw new Error(data.error || "Giriş başarısız.");
+    ok.textContent = "TV bağlandı! (" + (data.email || "") + ") TV ekranınız birkaç saniye içinde kütüphanenizi açacaktır.";
+    ok.style.display = "block";
+    f.style.display = "none";
+  } catch (ex) {
+    err.textContent = ex.message || "Hata oluştu.";
+    err.style.display = "block";
+    btn.disabled = false;
+    btn.textContent = "TV'de Oturum Aç";
+  }
+});
+</script>
+</body>
+</html>"""
     }
 }
