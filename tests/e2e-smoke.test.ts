@@ -74,6 +74,12 @@ test("E2E: Auth status & SSO status work when logged out", async () => {
   assert.equal(sso.status, 200);
   const ssoJson = await sso.json();
   assert.equal(ssoJson.state, "idle");
+
+  const version = await fetch(`${BASE_URL}/api/app/version`);
+  assert.equal(version.status, 200);
+  const verJson = await version.json();
+  assert.equal(typeof verJson.currentVersion, "string");
+  assert.equal(verJson.npmCommand, "npm i -g storytel-client@latest");
 });
 
 test("E2E: All protected API endpoints strictly enforce 401 Unauthorized", async () => {
@@ -87,6 +93,10 @@ test("E2E: All protected API endpoints strictly enforce 401 Unauthorized", async
     ["GET", "/api/stats"],
     ["GET", "/api/profiles"],
     ["GET", "/api/vocabulary"],
+    ["GET", "/api/notes"],
+    ["POST", "/api/notes"],
+    ["PATCH", "/api/notes"],
+    ["DELETE", "/api/notes?id=1"],
     ["POST", "/api/profiles/switch"],
     ["POST", "/api/favorites"],
     ["POST", "/api/bookshelf/add"],
