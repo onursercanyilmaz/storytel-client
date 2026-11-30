@@ -1048,7 +1048,12 @@ class LocalApiServer(
         val cleanPath = rawPath.trimStart('/').ifEmpty { "index.html" }
         val safePath = cleanPath.replace("..", "")
         val am: AssetManager = context.assets
-        val candidates = listOf("web/$safePath", "web/${safePath.trimEnd('/')}/index.html", "web/index.html")
+        val isFileAsset = safePath.startsWith("_next/") || safePath.substringAfterLast('/', "").contains('.')
+        val candidates = if (isFileAsset) {
+            listOf("web/$safePath")
+        } else {
+            listOf("web/$safePath", "web/${safePath.trimEnd('/')}/index.html", "web/index.html")
+        }
         var chosen: String? = null
         var bytes: ByteArray? = null
 
