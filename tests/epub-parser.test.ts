@@ -1,7 +1,7 @@
 import test from "node:test";
 import assert from "node:assert/strict";
 import zlib from "node:zlib";
-import { parseEpubBuffer } from "../src/lib/epub-parser";
+import { parseEpubBuffer, sanitizeChapterHtml } from "../src/lib/epub-parser";
 
 /** Builds a minimal valid ZIP archive in memory (stored + deflate). */
 function buildZip(files: Record<string, string>, compress = true): Buffer {
@@ -88,4 +88,42 @@ test("parseEpubBuffer detects DRM-encrypted EPUB archives", () => {
   const parsed = parseEpubBuffer(drmEpub);
   assert.equal(parsed.drmProtected, true);
   assert.equal(parsed.chapters.length, 0);
+});
+
+test("sanitizeChapterHtml enforces strict tag/attribute allowlist against XSS vectors", () => {
+  const malicious = `
+    <html><body>
+      <h2>Güvenli Başlık</h2>
+      <svg onload="alert(1)"><circle cx="10" cy="10" r="5"/></svg>
+      <img src="x" onerror="1>2;alert('xss')" />
+      <img src="data:image/svg+xml;base64,PHN2ZyBvbmxvYWQ9YWxlcnQoMSk+PC9zdmc+" />
+      <img src="data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAQAAAC1HAwCAAAAC0lEQVR42mNk+A8AAQUBAScY42YAAAAASUVORK5CYII=" alt="kapak" onload="evil()" />
+      <a href="jav&#x09;ascript:alert(1)">Kötü Link</a>
+      <a href="https://storytel.com/tr" onclick="steal()">Temiz Link</a>
+      <div style="background:url(javascript:alert(1))" data-secret="123" class="prose">İçerik metni</div>
+      <iframe srcdoc="<script>alert(1)</script>"></iframe>
+      <script>unclosed_evil()
+    </body></html>
+  `;
+
+  const clean = sanitizeChapterHtml(malicious);
+  assert.equal(clean.includes("<svg"), false);
+  assert.equal(clean.includes("onerror"), false);
+  assert.equal(clean.includes("onload"), false);
+  assert.equal(clean.includes("onclick"), false);
+  assert.equal(clean.includes("javascript:"), false);
+  assert.equal(clean.includes("svg+xml"), false);
+  assert.equal(clean.includes("style="), false);
+  assert.equal(clean.includes("data-secret"), false);
+  assert.equal(clean.includes("<iframe"), false);
+  assert.equal(clean.includes("<script"), false);
+  assert.equal(clean.includes("unclosed_evil"), false);
+
+  // Preserves legitimate content, raster data-URI images, and safe links
+  assert.ok(clean.includes("<h2>Güvenli Başlık</h2>"));
+  assert.ok(clean.includes('src="data:image/png;base64,'));
+  assert.ok(clean.includes('alt="kapak"'));
+  assert.ok(clean.includes('href="https://storytel.com/tr"'));
+  assert.ok(clean.includes('rel="noopener noreferrer"'));
+  assert.ok(clean.includes('<div class="prose">İçerik metni</div>'));
 });

@@ -23,6 +23,10 @@ export function encryptStorytelLegacyPassword(password: string): string {
 }
 
 function getOrCreateMasterKey(): Buffer {
+  const envKey = process.env.STORYTEL_MASTER_KEY?.trim();
+  if (envKey && /^[0-9a-f]{64}$/i.test(envKey)) {
+    return Buffer.from(envKey, "hex");
+  }
   ensureDataDirs();
   if (fs.existsSync(MASTER_KEY_PATH)) {
     const raw = fs.readFileSync(MASTER_KEY_PATH, "utf8").trim();

@@ -1,7 +1,19 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = require("electron");
+const {
+  app,
+  BrowserWindow,
+  Menu,
+  Tray,
+  dialog,
+  ipcMain,
+  nativeImage,
+  safeStorage,
+  shell,
+} = require("electron");
 const path = require("path");
 const http = require("http");
 const https = require("https");
+const net = require("net");
+const crypto = require("crypto");
 const fs = require("fs");
 
 let autoUpdater = null;
@@ -21,8 +33,71 @@ let updateState = { status: "idle", version: "", percent: 0 };
 let desktopDownloads = [];
 let downloadTrackingReady = false;
 let serverProcess = null;
-const PORT = 38421;
-const SERVER_URL = `http://127.0.0.1:${PORT}`;
+const DEFAULT_PORT = 38421;
+let activePort = DEFAULT_PORT;
+let SERVER_URL = `http://127.0.0.1:${DEFAULT_PORT}`;
+
+function resolveAvailablePort(preferredPort = DEFAULT_PORT) {
+  const tryListen = (port) =>
+    new Promise((resolve, reject) => {
+      const probe = net.createServer();
+      probe.unref();
+      probe.once("error", reject);
+      probe.listen(port, "127.0.0.1", () => {
+        const addr = probe.address();
+        const chosen = typeof addr === "object" && addr ? addr.port : port;
+        probe.close(() => resolve(chosen));
+      });
+    });
+
+  return tryListen(preferredPort).catch(() => tryListen(0));
+}
+
+function loadOrMigrateMasterKey(userDataDir) {
+  try {
+    if (!safeStorage || !safeStorage.isEncryptionAvailable()) return;
+    fs.mkdirSync(userDataDir, { recursive: true });
+
+    const safeKeyPath = path.join(userDataDir, ".master.key.safe");
+    const legacyKeyPath = path.join(userDataDir, ".master.key");
+
+    if (fs.existsSync(safeKeyPath)) {
+      const encBuf = fs.readFileSync(safeKeyPath);
+      const hex = safeStorage.decryptString(encBuf).trim();
+      if (/^[0-9a-f]{64}$/i.test(hex)) {
+        process.env.STORYTEL_MASTER_KEY = hex;
+        return;
+      }
+    }
+
+    let hexKey = "";
+    if (fs.existsSync(legacyKeyPath)) {
+      const legacyHex = fs.readFileSync(legacyKeyPath, "utf8").trim();
+      if (/^[0-9a-f]{64}$/i.test(legacyHex)) {
+        hexKey = legacyHex;
+      }
+    }
+
+    if (!hexKey) {
+      hexKey = crypto.randomBytes(32).toString("hex");
+    }
+
+    const encrypted = safeStorage.encryptString(hexKey);
+    fs.writeFileSync(safeKeyPath, encrypted, { mode: 0o600 });
+
+    // Verify decryption before removing legacy plaintext key
+    if (
+      fs.existsSync(legacyKeyPath) &&
+      safeStorage.decryptString(fs.readFileSync(safeKeyPath)).trim() === hexKey
+    ) {
+      fs.unlinkSync(legacyKeyPath);
+    }
+
+    process.env.STORYTEL_MASTER_KEY = hexKey;
+  } catch (err) {
+    console.warn("[Electron] OS keychain master key fallback to file store:", err);
+  }
+}
 
 function waitForServer(url, timeoutMs = 25000) {
   const start = Date.now();
@@ -70,15 +145,19 @@ function findServerScript() {
 async function startNextServer() {
   const serverPath = findServerScript();
   const userDataDir = path.join(app.getPath("userData"), "storytel-data");
-  console.log("[Electron] Starting Next.js standalone server in-process:", serverPath);
-  console.log("[Electron] Using STORYTEL_DATA_DIR:", userDataDir);
+  const effectiveDataDir = process.env.STORYTEL_DATA_DIR || userDataDir;
 
-  process.env.PORT = String(PORT);
+  activePort = await resolveAvailablePort(DEFAULT_PORT);
+  SERVER_URL = `http://127.0.0.1:${activePort}`;
+  loadOrMigrateMasterKey(effectiveDataDir);
+
+  console.log("[Electron] Starting Next.js standalone server in-process:", serverPath);
+  console.log("[Electron] Using STORYTEL_DATA_DIR:", effectiveDataDir, "on port", activePort);
+
+  process.env.PORT = String(activePort);
   process.env.HOSTNAME = "127.0.0.1";
   process.env.NODE_ENV = "production";
-  if (!process.env.STORYTEL_DATA_DIR) {
-    process.env.STORYTEL_DATA_DIR = userDataDir;
-  }
+  process.env.STORYTEL_DATA_DIR = effectiveDataDir;
 
   require(serverPath);
 

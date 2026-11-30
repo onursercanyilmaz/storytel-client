@@ -21,6 +21,7 @@ import {
   Loader2,
   Minus,
   Moon,
+  MoreHorizontal,
   Pause,
   Play,
   Plus,
@@ -184,11 +185,31 @@ export default function ReadAndListenView({
     };
   }, [localPdfUrl]);
 
-  // Reader appearance
+  // Reader appearance & overflow menu
   const [fontSize, setFontSize] = useState(18);
   const [useSerif, setUseSerif] = useState(true);
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>("sepia");
   const [autoSync, setAutoSync] = useState(true);
+  const [showMoreMenu, setShowMoreMenu] = useState(false);
+  const moreMenuRef = useRef<HTMLDivElement | null>(null);
+
+  useEffect(() => {
+    if (!showMoreMenu) return;
+    const handleOutside = (e: MouseEvent) => {
+      if (moreMenuRef.current && !moreMenuRef.current.contains(e.target as Node)) {
+        setShowMoreMenu(false);
+      }
+    };
+    const handleEsc = (e: KeyboardEvent) => {
+      if (e.key === "Escape") setShowMoreMenu(false);
+    };
+    document.addEventListener("mousedown", handleOutside);
+    document.addEventListener("keydown", handleEsc);
+    return () => {
+      document.removeEventListener("mousedown", handleOutside);
+      document.removeEventListener("keydown", handleEsc);
+    };
+  }, [showMoreMenu]);
 
   // Right pane tabs & vocabulary slide-over
   const [sideTab, setSideTab] = useState<"chapters" | "bookmarks" | "vocab" | "highlights">("chapters");
@@ -642,37 +663,8 @@ export default function ReadAndListenView({
           </div>
         </div>
 
-        {/* Reader Controls */}
-        <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
-          {/* Pair / Switch Audiobook Button (allows pairing separate Audiobook+Ebook OR listening to another book while reading) */}
-          {shelfBooks.some((b) => !!b.abookId || b.durationMs > 0) && (
-            <button
-              type="button"
-              onClick={() => setShowAudioPicker((v) => !v)}
-              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer shrink-0 ${
-                pairedAudioBook || showAudioPicker
-                  ? "st-accent-soft border-[#FF5500]/40 text-[#FF5500]"
-                  : "st-bg st-border st-muted hover:st-ink"
-              }`}
-              title={
-                lang === "tr"
-                  ? "Okurken dinlenecek sesli kitabı seç / eşleştir"
-                  : "Pair or switch audiobook while reading"
-              }
-            >
-              <Headphones className="w-3.5 h-3.5" />
-              <span className="hidden lg:inline">
-                {pairedAudioBook
-                  ? lang === "tr"
-                    ? "Eşleşen Ses"
-                    : "Paired Audio"
-                  : lang === "tr"
-                    ? "Ses Bağla"
-                    : "Pair Audio"}
-              </span>
-            </button>
-          )}
-
+        {/* Reader Controls (Primary actions + "..." Overflow Menu) */}
+        <div className="flex items-center gap-1.5 sm:gap-2 shrink-0">
           {/* Toggle Audio Side Pane (allows full-width E-Book Reader mode!) */}
           {hasAudio && (
             <button
@@ -723,63 +715,11 @@ export default function ReadAndListenView({
               ) : (
                 <Link2Off className="w-3.5 h-3.5" />
               )}
-              <span className="hidden md:inline">
+              <span className="hidden xl:inline">
                 {lang === "tr" ? "Sesle Takip" : "Audio Sync"}
               </span>
             </button>
           )}
-
-          {/* Font Size */}
-          <div className="flex items-center rounded-full st-bg border st-border overflow-hidden shrink-0">
-            <button
-              type="button"
-              onClick={() => setFontSize((s) => Math.max(13, s - 2))}
-              className="px-2 py-1.5 st-muted hover:st-ink cursor-pointer"
-              title="Küçült"
-            >
-              <Minus className="w-3.5 h-3.5" />
-            </button>
-            <span className="text-[11px] font-mono font-bold st-ink px-1">
-              {fontSize}
-            </span>
-            <button
-              type="button"
-              onClick={() => setFontSize((s) => Math.min(28, s + 2))}
-              className="px-2 py-1.5 st-muted hover:st-ink cursor-pointer"
-              title="Büyüt"
-            >
-              <Plus className="w-3.5 h-3.5" />
-            </button>
-          </div>
-
-          {/* Serif / Sans */}
-          <button
-            type="button"
-            onClick={() => setUseSerif((v) => !v)}
-            className="px-2.5 py-1.5 rounded-full st-bg border st-border text-xs font-bold st-ink hover:border-[#FF5500] cursor-pointer shrink-0"
-          >
-            {useSerif ? "Serif" : "Sans"}
-          </button>
-
-          {/* Reader Theme */}
-          <div className="hidden sm:flex items-center gap-1 p-1 rounded-full st-bg border st-border shrink-0">
-            {(["dark", "sepia", "light"] as ReaderTheme[]).map((th) => (
-              <button
-                key={th}
-                type="button"
-                onClick={() => setReaderTheme(th)}
-                className={`px-2.5 py-0.5 rounded-full text-[11px] font-bold transition cursor-pointer ${
-                  readerTheme === th
-                    ? "st-accent-bg text-white"
-                    : "st-muted hover:st-ink"
-                }`}
-              >
-                {lang === "tr"
-                  ? READER_THEMES[th].labelTr
-                  : READER_THEMES[th].labelEn}
-              </button>
-            ))}
-          </div>
 
           {/* Book Vocabulary Panel Toggle */}
           <button
@@ -797,7 +737,9 @@ export default function ReadAndListenView({
             }
           >
             <BookMarked className="w-3.5 h-3.5 text-[#FF5500]" />
-            <span>{lang === "tr" ? "Kelimeler" : "Words"}</span>
+            <span className="hidden sm:inline">
+              {lang === "tr" ? "Kelimeler" : "Words"}
+            </span>
             {bookVocabCount > 0 && (
               <span className="px-1.5 py-0.2 rounded-full bg-[#FF5500] text-white text-[10px] font-extrabold">
                 {bookVocabCount}
@@ -805,73 +747,7 @@ export default function ReadAndListenView({
             )}
           </button>
 
-          <button
-            type="button"
-            onClick={() =>
-              setVocabDraft({
-                word: "",
-                meaning: "",
-                phonetic: "",
-                context: "",
-                from: (book.language || "en").toLowerCase(),
-                to: (book.language || "en").toLowerCase().startsWith("tr")
-                  ? "en"
-                  : "tr",
-                loading: false,
-                saved: false,
-              })
-            }
-            className="px-2.5 py-1.5 rounded-full st-accent-soft border border-[#FF5500]/40 text-[#FF5500] hover:bg-[#FF5500] hover:text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer shrink-0"
-            title={
-              lang === "tr"
-                ? "Kelime Defterine Hızlı Kelime Kaydet"
-                : "Quick save word to Vocabulary"
-            }
-          >
-            <Plus className="w-3.5 h-3.5" />
-            <span className="hidden lg:inline">
-              {lang === "tr" ? "Kelime Ekle" : "Add Word"}
-            </span>
-          </button>
-
-          {/* EPUB Download */}
-          {(book.hasEbook || book.ebookId) && (
-            <a
-              href={`/api/ebook/${encodeURIComponent(book.id)}/download?ebookId=${book.ebookId || ""}`}
-              download
-              onClick={() =>
-                window.dispatchEvent(
-                  new CustomEvent("storytel-web-download", {
-                    detail: { title: book.title, format: "EPUB" },
-                  }),
-                )
-              }
-              className="px-3 py-1.5 rounded-full st-bg border st-border hover:border-emerald-500 hover:text-emerald-500 text-xs font-semibold st-ink flex items-center gap-1.5 transition cursor-pointer shrink-0"
-              title={lang === "tr" ? "EPUB dosyasını bilgisayarına indir" : "Download EPUB file"}
-            >
-              <Download className="w-3.5 h-3.5 text-emerald-500" />
-              <span className="hidden sm:inline">
-                {ebook?.fileBytes
-                  ? `EPUB (${formatBytes(ebook.fileBytes)})`
-                  : book.ebookBytes
-                    ? `EPUB (${formatBytes(book.ebookBytes)})`
-                    : "EPUB"}
-              </span>
-            </a>
-          )}
-
-          {/* PDF / Print */}
-          <button
-            type="button"
-            onClick={() => window.print()}
-            className="px-3 py-1.5 rounded-full st-bg border st-border hover:border-[#FF5500] text-xs font-semibold st-ink flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            title={lang === "tr" ? "PDF Olarak Kaydet veya Yazdır" : "Print or Save as PDF"}
-          >
-            <Printer className="w-3.5 h-3.5 text-[#FF5500]" />
-            <span className="hidden xl:inline">PDF</span>
-          </button>
-
-          {/* Local .epub / .pdf Upload */}
+          {/* Hidden Local .epub / .pdf File Input (kept mounted outside menu) */}
           <input
             ref={fileInputRef}
             type="file"
@@ -879,19 +755,214 @@ export default function ReadAndListenView({
             onChange={handleLocalFileUpload}
             className="hidden"
           />
-          <button
-            type="button"
-            onClick={() => fileInputRef.current?.click()}
-            className="px-3 py-1.5 rounded-full st-bg border st-border hover:border-[#FF5500] text-xs font-semibold st-ink flex items-center gap-1.5 transition cursor-pointer shrink-0"
-            title={
-              lang === "tr"
-                ? "Bilgisayarından .pdf veya .epub yükle"
-                : "Load local .pdf or .epub file"
-            }
-          >
-            <Upload className="w-3.5 h-3.5 text-[#FF5500]" />
-            <span className="hidden lg:inline">PDF / EPUB</span>
-          </button>
+
+          {/* "..." Overflow Popover Menu */}
+          <div ref={moreMenuRef} className="relative">
+            <button
+              type="button"
+              onClick={() => setShowMoreMenu((v) => !v)}
+              aria-expanded={showMoreMenu}
+              aria-label={lang === "tr" ? "Görünüm ve araçlar menüsü" : "Appearance and tools menu"}
+              title={lang === "tr" ? "Görünüm ve Araçlar" : "Appearance & Tools"}
+              className={`p-2 rounded-full border transition cursor-pointer flex items-center justify-center ${
+                showMoreMenu
+                  ? "st-accent-soft border-[#FF5500]/50 text-[#FF5500]"
+                  : "st-bg st-border st-ink hover:border-[#FF5500]"
+              }`}
+            >
+              <MoreHorizontal className="w-4 h-4" />
+            </button>
+
+            {showMoreMenu && (
+              <div className="absolute right-0 top-full mt-2 w-72 rounded-2xl st-surface border st-border shadow-2xl p-3.5 z-50 space-y-3">
+                {/* Appearance Section */}
+                <div className="space-y-2.5">
+                  <div className="text-[10px] font-bold uppercase tracking-wider st-muted px-1">
+                    {lang === "tr" ? "Okuma Görünümü" : "Reader Appearance"}
+                  </div>
+
+                  {/* Font Size & Font Family Row */}
+                  <div className="flex items-center justify-between gap-2">
+                    <div className="flex items-center rounded-xl st-bg border st-border overflow-hidden">
+                      <button
+                        type="button"
+                        onClick={() => setFontSize((s) => Math.max(13, s - 2))}
+                        className="px-2.5 py-1.5 st-muted hover:st-ink cursor-pointer"
+                        title={lang === "tr" ? "Yazıyı küçült" : "Decrease font size"}
+                      >
+                        <Minus className="w-3.5 h-3.5" />
+                      </button>
+                      <span className="text-xs font-mono font-bold st-ink px-2">
+                        {fontSize}px
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => setFontSize((s) => Math.min(28, s + 2))}
+                        className="px-2.5 py-1.5 st-muted hover:st-ink cursor-pointer"
+                        title={lang === "tr" ? "Yazıyı büyüt" : "Increase font size"}
+                      >
+                        <Plus className="w-3.5 h-3.5" />
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1 p-1 rounded-xl st-bg border st-border">
+                      <button
+                        type="button"
+                        onClick={() => setUseSerif(true)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                          useSerif ? "st-accent-bg text-white" : "st-muted hover:st-ink"
+                        }`}
+                      >
+                        Serif
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => setUseSerif(false)}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-bold transition cursor-pointer ${
+                          !useSerif ? "st-accent-bg text-white" : "st-muted hover:st-ink"
+                        }`}
+                      >
+                        Sans
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Theme Selector */}
+                  <div className="grid grid-cols-3 gap-1 p-1 rounded-xl st-bg border st-border">
+                    {(["dark", "sepia", "light"] as ReaderTheme[]).map((th) => (
+                      <button
+                        key={th}
+                        type="button"
+                        onClick={() => setReaderTheme(th)}
+                        className={`py-1.5 rounded-lg text-xs font-bold transition cursor-pointer ${
+                          readerTheme === th
+                            ? "st-accent-bg text-white"
+                            : "st-muted hover:st-ink"
+                        }`}
+                      >
+                        {lang === "tr"
+                          ? READER_THEMES[th].labelTr
+                          : READER_THEMES[th].labelEn}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="border-t st-border" />
+
+                {/* Tools & File Actions Section */}
+                <div className="space-y-1">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setVocabDraft({
+                        word: "",
+                        meaning: "",
+                        phonetic: "",
+                        context: "",
+                        from: (book.language || "en").toLowerCase(),
+                        to: (book.language || "en").toLowerCase().startsWith("tr")
+                          ? "en"
+                          : "tr",
+                        loading: false,
+                        saved: false,
+                      });
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl hover:bg-[#FF5500]/10 text-xs font-semibold st-ink flex items-center gap-2.5 transition cursor-pointer text-left"
+                  >
+                    <Plus className="w-4 h-4 text-[#FF5500] shrink-0" />
+                    <span>
+                      {lang === "tr" ? "Kelime Defterine Ekle" : "Add Word to Vocabulary"}
+                    </span>
+                  </button>
+
+                  {shelfBooks.some((b) => !!b.abookId || b.durationMs > 0) && (
+                    <button
+                      type="button"
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        setShowAudioPicker(true);
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl hover:bg-[#FF5500]/10 text-xs font-semibold st-ink flex items-center justify-between gap-2 transition cursor-pointer text-left"
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        <Headphones className="w-4 h-4 text-[#FF5500] shrink-0" />
+                        <span className="truncate">
+                          {pairedAudioBook
+                            ? lang === "tr"
+                              ? "Eşleşen Sesi Değiştir"
+                              : "Switch Paired Audio"
+                            : lang === "tr"
+                              ? "Sesli Kitap Eşleştir"
+                              : "Pair Audiobook"}
+                        </span>
+                      </span>
+                      {pairedAudioBook && (
+                        <span className="w-2 h-2 rounded-full bg-[#FF5500] shrink-0" />
+                      )}
+                    </button>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      fileInputRef.current?.click();
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl hover:bg-[#FF5500]/10 text-xs font-semibold st-ink flex items-center gap-2.5 transition cursor-pointer text-left"
+                  >
+                    <Upload className="w-4 h-4 text-[#FF5500] shrink-0" />
+                    <span>
+                      {lang === "tr"
+                        ? "Bilgisayardan PDF / EPUB Aç"
+                        : "Open Local PDF / EPUB"}
+                    </span>
+                  </button>
+
+                  {(book.hasEbook || book.ebookId) && (
+                    <a
+                      href={`/api/ebook/${encodeURIComponent(book.id)}/download?ebookId=${book.ebookId || ""}`}
+                      download
+                      onClick={() => {
+                        setShowMoreMenu(false);
+                        window.dispatchEvent(
+                          new CustomEvent("storytel-web-download", {
+                            detail: { title: book.title, format: "EPUB" },
+                          }),
+                        );
+                      }}
+                      className="w-full px-2.5 py-2 rounded-xl hover:bg-emerald-500/10 text-xs font-semibold st-ink flex items-center gap-2.5 transition cursor-pointer"
+                    >
+                      <Download className="w-4 h-4 text-emerald-500 shrink-0" />
+                      <span className="truncate">
+                        {lang === "tr" ? "EPUB İndir" : "Download EPUB"}
+                        {ebook?.fileBytes
+                          ? ` (${formatBytes(ebook.fileBytes)})`
+                          : book.ebookBytes
+                            ? ` (${formatBytes(book.ebookBytes)})`
+                            : ""}
+                      </span>
+                    </a>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setShowMoreMenu(false);
+                      setTimeout(() => window.print(), 60);
+                    }}
+                    className="w-full px-2.5 py-2 rounded-xl hover:bg-[#FF5500]/10 text-xs font-semibold st-ink flex items-center gap-2.5 transition cursor-pointer text-left"
+                  >
+                    <Printer className="w-4 h-4 text-[#FF5500] shrink-0" />
+                    <span>
+                      {lang === "tr" ? "PDF Kaydet / Yazdır" : "Print / Save as PDF"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
+          </div>
         </div>
       </header>
 

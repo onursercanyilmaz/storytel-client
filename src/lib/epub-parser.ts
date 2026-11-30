@@ -81,20 +81,196 @@ function unzipEntries(buf: Buffer): Map<string, Buffer> {
   return entries;
 }
 
-function sanitizeChapterHtml(rawHtml: string): string {
+const ALLOWED_TAGS = new Set([
+  "p",
+  "h1",
+  "h2",
+  "h3",
+  "h4",
+  "h5",
+  "h6",
+  "blockquote",
+  "pre",
+  "code",
+  "em",
+  "i",
+  "strong",
+  "b",
+  "u",
+  "s",
+  "del",
+  "ins",
+  "mark",
+  "small",
+  "sub",
+  "sup",
+  "br",
+  "hr",
+  "ul",
+  "ol",
+  "li",
+  "dl",
+  "dt",
+  "dd",
+  "span",
+  "div",
+  "section",
+  "article",
+  "aside",
+  "header",
+  "footer",
+  "figure",
+  "figcaption",
+  "img",
+  "table",
+  "thead",
+  "tbody",
+  "tfoot",
+  "tr",
+  "th",
+  "td",
+  "caption",
+  "a",
+  "ruby",
+  "rt",
+  "rp",
+]);
+
+const VOID_TAGS = new Set(["br", "hr", "img"]);
+
+const GLOBAL_ALLOWED_ATTRS = new Set(["id", "class", "lang", "dir", "title"]);
+
+const DROP_CONTENT_TAG_NAMES = [
+  "script",
+  "style",
+  "noscript",
+  "iframe",
+  "frame",
+  "frameset",
+  "object",
+  "embed",
+  "applet",
+  "svg",
+  "math",
+  "form",
+  "template",
+  "head",
+  "title",
+];
+
+function decodeBasicEntities(val: string): string {
+  return val
+    .replace(/&#x([0-9a-f]+);?/gi, (_, hex) => {
+      const cp = parseInt(hex, 16);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&#([0-9]+);?/g, (_, dec) => {
+      const cp = parseInt(dec, 10);
+      return Number.isFinite(cp) ? String.fromCodePoint(cp) : "";
+    })
+    .replace(/&colon;/gi, ":")
+    .replace(/&tab;/gi, "\t")
+    .replace(/&newline;/gi, "\n");
+}
+
+function escapeAttr(val: string): string {
+  return val
+    .replace(/&/g, "&amp;")
+    .replace(/"/g, "&quot;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;");
+}
+
+function isSafeHref(raw: string): boolean {
+  const normalized = decodeBasicEntities(raw)
+    .replace(/[\u0000-\u0020\u007f]+/g, "")
+    .trim();
+  if (!normalized) return false;
+  if (normalized.startsWith("#")) return true;
+  return /^(?:https?:\/\/|mailto:)/i.test(normalized);
+}
+
+function isSafeImgSrc(raw: string): boolean {
+  const normalized = decodeBasicEntities(raw)
+    .replace(/[\u0000-\u0020\u007f]+/g, "")
+    .trim();
+  // Allow only raster data URIs (exclude svg+xml which can carry scripts)
+  return /^data:image\/(?:png|jpe?g|gif|webp|avif);base64,[a-z0-9+/=]+$/i.test(
+    normalized,
+  );
+}
+
+export function sanitizeChapterHtml(rawHtml: string): string {
   // Extract <body> inner content if present
   const bodyMatch = rawHtml.match(/<body[^>]*>([\s\S]*?)<\/body>/i);
   let html = bodyMatch ? bodyMatch[1] : rawHtml;
 
-  // Strip dangerous tags and inline event handlers
-  html = html
-    .replace(/<script[\s\S]*?<\/script>/gi, "")
-    .replace(/<style[\s\S]*?<\/style>/gi, "")
-    .replace(/<iframe[\s\S]*?<\/iframe>/gi, "")
-    .replace(/<object[\s\S]*?<\/object>/gi, "")
-    .replace(/<embed[^>]*>/gi, "")
-    .replace(/\son[a-z]+\s*=\s*(?:"[^"]*"|'[^']*'|[^\s>]+)/gi, "")
-    .replace(/javascript:/gi, "");
+  // Remove HTML comments
+  html = html.replace(/<!--[\s\S]*?-->/g, "");
+
+  // Remove dangerous container tags along with their inner content (plus any unclosed trailing tags)
+  for (const bad of DROP_CONTENT_TAG_NAMES) {
+    const pairedRe = new RegExp(`<${bad}\\b[^>]*>[\\s\\S]*?<\\/${bad}\\s*>`, "gi");
+    const unclosedRe = new RegExp(`<${bad}\\b[^>]*>[\\s\\S]*$`, "gi");
+    html = html.replace(pairedRe, "").replace(unclosedRe, "");
+  }
+
+  // Strictly allowlist remaining tags and rebuild safe attributes from scratch (quote-aware so `>` inside quotes cannot split tags)
+  html = html.replace(
+    /<\/?([a-zA-Z][a-zA-Z0-9:-]*)((?:\s+(?:"[^"]*"|'[^']*'|[^>"'])*)?)\s*\/?>/g,
+    (full, rawName: string, rawAttrs = "") => {
+    const tag = rawName.toLowerCase();
+    const isClosing = full.startsWith("</");
+
+    if (!ALLOWED_TAGS.has(tag)) {
+      return "";
+    }
+
+    if (isClosing) {
+      return VOID_TAGS.has(tag) ? "" : `</${tag}>`;
+    }
+
+    const safeAttrs: string[] = [];
+    const attrRe = /([a-zA-Z_:][a-zA-Z0-9_.:-]*)(?:\s*=\s*(?:"([^"]*)"|'([^']*)'|([^\s"'=<>`]+)))?/g;
+    let m: RegExpExecArray | null;
+
+    while ((m = attrRe.exec(rawAttrs)) !== null) {
+      const attrName = m[1].toLowerCase();
+      const attrVal = m[2] ?? m[3] ?? m[4] ?? "";
+
+      if (attrName.startsWith("on") || attrName === "style") continue;
+
+      if (GLOBAL_ALLOWED_ATTRS.has(attrName)) {
+        safeAttrs.push(`${attrName}="${escapeAttr(attrVal)}"`);
+      } else if (tag === "a" && attrName === "href") {
+        if (isSafeHref(attrVal)) {
+          safeAttrs.push(`href="${escapeAttr(attrVal.trim())}"`);
+          if (!attrVal.trim().startsWith("#")) {
+            safeAttrs.push(`target="_blank"`, `rel="noopener noreferrer"`);
+          }
+        }
+      } else if (tag === "img" && (attrName === "src" || attrName === "alt")) {
+        if (attrName === "alt") {
+          safeAttrs.push(`alt="${escapeAttr(attrVal)}"`);
+        } else if (isSafeImgSrc(attrVal)) {
+          safeAttrs.push(`src="${escapeAttr(attrVal.trim())}"`);
+        }
+      } else if ((tag === "td" || tag === "th") && (attrName === "colspan" || attrName === "rowspan")) {
+        const num = parseInt(attrVal, 10);
+        if (Number.isFinite(num) && num >= 1 && num <= 50) {
+          safeAttrs.push(`${attrName}="${num}"`);
+        }
+      }
+    }
+
+    // Drop <img> without a safe src so broken icon placeholders do not clutter text
+    if (tag === "img" && !safeAttrs.some((a) => a.startsWith("src="))) {
+      return "";
+    }
+
+    const attrStr = safeAttrs.length > 0 ? ` ${safeAttrs.join(" ")}` : "";
+    return VOID_TAGS.has(tag) ? `<${tag}${attrStr} />` : `<${tag}${attrStr}>`;
+  });
 
   return html.trim();
 }

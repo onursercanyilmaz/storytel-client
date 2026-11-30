@@ -75,3 +75,20 @@ test("generateSessionId produces unique high-entropy tokens", async () => {
   assert.notEqual(a, b);
   assert.ok(a.length >= 40);
 });
+
+test("STORYTEL_MASTER_KEY environment override encrypts/decrypts without touching disk key", async () => {
+  const { encryptJson, decryptJson } = await import("../src/lib/crypto");
+  const prev = process.env.STORYTEL_MASTER_KEY;
+  try {
+    process.env.STORYTEL_MASTER_KEY = "a1b2c3d4".repeat(8); // 64 hex chars (32 bytes)
+    const cipher = encryptJson({ ok: true, mode: "keychain" });
+    assert.deepEqual(decryptJson(cipher), { ok: true, mode: "keychain" });
+
+    // Switching key must fail decryption
+    process.env.STORYTEL_MASTER_KEY = "f0e1d2c3".repeat(8);
+    assert.equal(decryptJson(cipher), null);
+  } finally {
+    if (prev === undefined) delete process.env.STORYTEL_MASTER_KEY;
+    else process.env.STORYTEL_MASTER_KEY = prev;
+  }
+});
