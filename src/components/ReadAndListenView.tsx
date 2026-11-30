@@ -14,6 +14,7 @@ import {
   Gauge,
   Headphones,
   Highlighter,
+  Languages,
   Link2,
   Link2Off,
   ListMusic,
@@ -40,8 +41,18 @@ import BookVocabPanel from "./BookVocabPanel";
 
 interface ReadAndListenViewProps {
   book: BookshelfBook;
+  shelfBooks?: BookshelfBook[];
   initialReaderOnly?: boolean;
   onClose: () => void;
+}
+
+function normalizeBookTitle(title: string): string {
+  return title
+    .toLowerCase()
+    .replace(/[:\-–—(\[].*$/g, "")
+    .replace(/[^\p{L}\p{N}\s]/gu, "")
+    .replace(/\s+/g, " ")
+    .trim();
 }
 
 // Memoized so audio timeupdate ticks and vocab popup state NEVER wipe
@@ -90,14 +101,51 @@ const READER_THEMES: Record<
 
 export default function ReadAndListenView({
   book,
+  shelfBooks = [],
   initialReaderOnly = false,
   onClose,
 }: ReadAndListenViewProps) {
   const { lang } = usePreferences();
-  const hasAudio = !!book.abookId || book.durationMs > 0;
-  const [showAudioPane, setShowAudioPane] = useState(
-    hasAudio && !initialReaderOnly,
+  const bookHasNativeAudio = !!book.abookId || book.durationMs > 0;
+
+  // Auto-pair separate Audiobook entry when Storytel returns Ebook & Audiobook as two records
+  const autoMatchedAudio = useMemo(() => {
+    if (bookHasNativeAudio || shelfBooks.length === 0) return null;
+    const target = normalizeBookTitle(book.title);
+    if (!target) return null;
+    return (
+      shelfBooks.find(
+        (b) =>
+          b.id !== book.id &&
+          (!!b.abookId || b.durationMs > 0) &&
+          normalizeBookTitle(b.title) === target,
+      ) || null
+    );
+  }, [book.id, book.title, bookHasNativeAudio, shelfBooks]);
+
+  const [pairedAudioBook, setPairedAudioBook] = useState<BookshelfBook | null>(
+    autoMatchedAudio,
   );
+  const [showAudioPicker, setShowAudioPicker] = useState(false);
+  const [audioPickerQuery, setAudioPickerQuery] = useState("");
+
+  useEffect(() => {
+    if (!bookHasNativeAudio && autoMatchedAudio) {
+      setPairedAudioBook((prev) => prev || autoMatchedAudio);
+    }
+  }, [bookHasNativeAudio, autoMatchedAudio]);
+
+  const audioBook = pairedAudioBook || book;
+  const hasAudio = !!audioBook.abookId || audioBook.durationMs > 0;
+  const [showAudioPane, setShowAudioPane] = useState(
+    (bookHasNativeAudio || Boolean(autoMatchedAudio)) && !initialReaderOnly,
+  );
+
+  useEffect(() => {
+    if (autoMatchedAudio && !initialReaderOnly) {
+      setShowAudioPane(true);
+    }
+  }, [autoMatchedAudio, initialReaderOnly]);
   const {
     currentBook,
     isPlaying,
@@ -154,6 +202,12 @@ export default function ReadAndListenView({
     note: string;
     color: HighlightColor;
     saving: boolean;
+  } | null>(null);
+  const [selectionMenu, setSelectionMenu] = useState<{
+    text: string;
+    context: string;
+    x: number;
+    y: number;
   } | null>(null);
 
   useEffect(() => {
@@ -287,21 +341,27 @@ export default function ReadAndListenView({
     setTimeout(() => {
       const sel = window.getSelection();
       const selected = sel?.toString().trim() || "";
-      if (!selected || selected.length < 2) return;
-
-      const wordCount = selected.split(/\s+/).length;
-      if (wordCount <= 4 && selected.length <= 50) {
-        const anchorText = sel?.anchorNode?.textContent || "";
-        const context = anchorText.trim().slice(0, 220);
-        void openVocabLookup(selected, context);
-      } else if (selected.length <= 1800) {
-        setHighlightDraft({
-          text: selected,
-          note: "",
-          color: "yellow",
-          saving: false,
-        });
+      if (!selected || selected.length < 2 || selected.length > 1800) {
+        setSelectionMenu(null);
+        return;
       }
+
+      const anchorText = sel?.anchorNode?.textContent || "";
+      const context = anchorText.trim().slice(0, 220);
+
+      let x = window.innerWidth / 2;
+      let y = window.innerHeight / 2;
+      try {
+        if (sel && sel.rangeCount > 0) {
+          const rect = sel.getRangeAt(0).getBoundingClientRect();
+          if (rect.width > 0 || rect.height > 0) {
+            x = Math.max(140, Math.min(window.innerWidth - 140, rect.left + rect.width / 2));
+            y = Math.max(72, rect.top - 12);
+          }
+        }
+      } catch {}
+
+      setSelectionMenu({ text: selected, context, x, y });
     }, 15);
   };
 
@@ -386,15 +446,15 @@ export default function ReadAndListenView({
   const readerScrollRef = useRef<HTMLDivElement | null>(null);
   const fileInputRef = useRef<HTMLInputElement | null>(null);
 
-  const isSameAudioBook = currentBook?.id === book.id;
+  const isSameAudioBook = currentBook?.id === audioBook.id;
 
-  // Start or resume audio only when this book actually has an audiobook & audio pane is active
+  // Start or resume audio only when this book (or paired audiobook) has audio & audio pane is active
   useEffect(() => {
     if (hasAudio && showAudioPane && !isSameAudioBook) {
-      void playBook(toPlayingBook(book));
+      void playBook(toPlayingBook(audioBook));
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [book.id, hasAudio]);
+  }, [audioBook.id, hasAudio, showAudioPane]);
 
   // Fetch Storytel EPUB
   useEffect(() => {
@@ -555,7 +615,11 @@ export default function ReadAndListenView({
   };
 
   return (
-    <div className="fixed inset-0 z-50 st-bg flex flex-col overflow-hidden">
+    <div
+      className={`fixed top-0 left-0 right-0 ${
+        !showAudioPane && currentBook ? "bottom-[84px] z-30" : "bottom-0 z-50"
+      } st-bg flex flex-col overflow-hidden`}
+    >
       {/* Top Studio Toolbar */}
       <header className="h-14 shrink-0 st-surface border-b st-border px-4 flex items-center justify-between gap-3">
         <div className="flex items-center gap-3 min-w-0">
@@ -580,6 +644,35 @@ export default function ReadAndListenView({
 
         {/* Reader Controls */}
         <div className="flex items-center gap-1.5 sm:gap-2 overflow-x-auto">
+          {/* Pair / Switch Audiobook Button (allows pairing separate Audiobook+Ebook OR listening to another book while reading) */}
+          {shelfBooks.some((b) => !!b.abookId || b.durationMs > 0) && (
+            <button
+              type="button"
+              onClick={() => setShowAudioPicker((v) => !v)}
+              className={`px-3 py-1.5 rounded-full text-xs font-bold flex items-center gap-1.5 border transition cursor-pointer shrink-0 ${
+                pairedAudioBook || showAudioPicker
+                  ? "st-accent-soft border-[#FF5500]/40 text-[#FF5500]"
+                  : "st-bg st-border st-muted hover:st-ink"
+              }`}
+              title={
+                lang === "tr"
+                  ? "Okurken dinlenecek sesli kitabı seç / eşleştir"
+                  : "Pair or switch audiobook while reading"
+              }
+            >
+              <Headphones className="w-3.5 h-3.5" />
+              <span className="hidden lg:inline">
+                {pairedAudioBook
+                  ? lang === "tr"
+                    ? "Eşleşen Ses"
+                    : "Paired Audio"
+                  : lang === "tr"
+                    ? "Ses Bağla"
+                    : "Pair Audio"}
+              </span>
+            </button>
+          )}
+
           {/* Toggle Audio Side Pane (allows full-width E-Book Reader mode!) */}
           {hasAudio && (
             <button
@@ -996,10 +1089,10 @@ export default function ReadAndListenView({
           {/* Audio Player Card */}
           <div className="p-5 border-b st-border space-y-4 shrink-0">
             <div className="flex items-center gap-3.5">
-              {book.coverUrl ? (
+              {audioBook.coverUrl ? (
                 <img
-                  src={book.coverUrl}
-                  alt={book.title}
+                  src={audioBook.coverUrl}
+                  alt={audioBook.title}
                   className="w-16 h-16 rounded-xl object-cover st-cover-shadow shrink-0"
                 />
               ) : (
@@ -1009,9 +1102,9 @@ export default function ReadAndListenView({
               )}
               <div className="min-w-0">
                 <div className="text-sm font-bold st-ink line-clamp-1">
-                  {book.title}
+                  {audioBook.title}
                 </div>
-                <div className="text-xs st-muted truncate">{book.authors}</div>
+                <div className="text-xs st-muted truncate">{audioBook.authors}</div>
                 {activeAudioChapter && (
                   <div className="text-[11px] text-[#FF5500] font-semibold truncate mt-0.5">
                     {activeAudioChapter.title}
@@ -1488,6 +1581,62 @@ export default function ReadAndListenView({
         </div>
       )}
 
+      {/* Floating Selection Action Toolbar (Translate / Highlight / Speak for ANY selection) */}
+      {selectionMenu && (
+        <div
+          style={{ left: `${selectionMenu.x}px`, top: `${selectionMenu.y}px` }}
+          className="fixed -translate-x-1/2 -translate-y-full z-50 flex items-center gap-1 p-1.5 rounded-full st-surface border border-[#FF5500]/50 shadow-2xl"
+        >
+          <button
+            type="button"
+            onClick={() => {
+              const { text, context } = selectionMenu;
+              setSelectionMenu(null);
+              void openVocabLookup(text, context);
+            }}
+            className="px-3 py-1.5 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 hover:opacity-95 transition cursor-pointer"
+          >
+            <Languages className="w-3.5 h-3.5" />
+            <span>{lang === "tr" ? "Çevir" : "Translate"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              const { text } = selectionMenu;
+              setSelectionMenu(null);
+              setHighlightDraft({
+                text,
+                note: "",
+                color: "yellow",
+                saving: false,
+              });
+            }}
+            className="px-3 py-1.5 rounded-full st-surface-alt text-xs font-bold st-ink hover:text-[#FF5500] flex items-center gap-1.5 transition cursor-pointer"
+          >
+            <Highlighter className="w-3.5 h-3.5 text-[#FF5500]" />
+            <span>{lang === "tr" ? "Vurgula" : "Highlight"}</span>
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              speakWord(selectionMenu.text, book.language || "en");
+            }}
+            className="p-1.5 rounded-full st-surface-alt st-ink hover:text-[#FF5500] transition cursor-pointer"
+            title={lang === "tr" ? "Sesli Dinle" : "Pronounce"}
+          >
+            <Volume2 className="w-3.5 h-3.5 text-[#FF5500]" />
+          </button>
+          <button
+            type="button"
+            onClick={() => setSelectionMenu(null)}
+            className="p-1.5 rounded-full st-muted hover:st-ink cursor-pointer"
+            aria-label="Kapat"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
+
       {/* Floating Highlight & Margin Note Popup */}
       {highlightDraft && (
         <div className="fixed bottom-5 left-5 z-50 w-96 max-w-[calc(100vw-2.5rem)] rounded-2xl st-surface border border-[#FF5500]/50 shadow-2xl p-4 space-y-3">
@@ -1534,15 +1683,29 @@ export default function ReadAndListenView({
               placeholder={lang === "tr" ? "Kenar notu ekle (opsiyonel)..." : "Add margin note (optional)..."}
               className="w-full px-3 py-2 rounded-xl st-bg border st-border text-xs st-ink focus:outline-none focus:border-[#FF5500]"
             />
-            <button
-              type="submit"
-              disabled={highlightDraft.saving}
-              className="w-full py-2 rounded-xl st-accent-bg text-white text-xs font-bold cursor-pointer disabled:opacity-50"
-            >
-              {highlightDraft.saving
-                ? lang === "tr" ? "Kaydediliyor..." : "Saving..."
-                : lang === "tr" ? "Alıntıyı Kaydet" : "Save Highlight"}
-            </button>
+            <div className="flex items-center gap-2">
+              <button
+                type="submit"
+                disabled={highlightDraft.saving}
+                className="flex-1 py-2 rounded-xl st-accent-bg text-white text-xs font-bold cursor-pointer disabled:opacity-50"
+              >
+                {highlightDraft.saving
+                  ? lang === "tr" ? "Kaydediliyor..." : "Saving..."
+                  : lang === "tr" ? "Alıntıyı Kaydet" : "Save Highlight"}
+              </button>
+              <button
+                type="button"
+                onClick={() => {
+                  const text = highlightDraft.text;
+                  setHighlightDraft(null);
+                  void openVocabLookup(text, text.slice(0, 220));
+                }}
+                className="px-3 py-2 rounded-xl st-surface-alt border st-border text-xs font-bold st-ink hover:border-[#FF5500] flex items-center gap-1 cursor-pointer"
+              >
+                <Languages className="w-3.5 h-3.5 text-[#FF5500]" />
+                <span>{lang === "tr" ? "Çevir" : "Translate"}</span>
+              </button>
+            </div>
           </form>
         </div>
       )}
@@ -1554,6 +1717,88 @@ export default function ReadAndListenView({
           bookTitle={book.title}
           onClose={() => setShowVocabPanel(false)}
         />
+      )}
+
+      {/* Audio Book Pair / Switch Modal */}
+      {showAudioPicker && (
+        <div
+          className="fixed inset-0 z-50 bg-black/55 backdrop-blur-sm flex items-center justify-center p-4"
+          onClick={() => setShowAudioPicker(false)}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl st-surface border st-border shadow-2xl p-5 space-y-3 max-h-[75vh] flex flex-col"
+          >
+            <div className="flex items-center justify-between">
+              <div className="flex items-center gap-2">
+                <Headphones className="w-4 h-4 text-[#FF5500]" />
+                <h3 className="text-sm font-bold st-ink">
+                  {lang === "tr" ? "Sesli Kitap Eşleştir / Seç" : "Pair / Select Audiobook"}
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowAudioPicker(false)}
+                className="st-muted hover:st-ink cursor-pointer"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+            <input
+              type="text"
+              value={audioPickerQuery}
+              onChange={(e) => setAudioPickerQuery(e.target.value)}
+              placeholder={lang === "tr" ? "Kitaplığında sesli kitap ara..." : "Search audiobooks in library..."}
+              className="w-full px-3.5 py-2 rounded-xl st-bg border st-border text-xs st-ink focus:outline-none focus:border-[#FF5500]"
+            />
+            <div className="overflow-y-auto space-y-1.5 pr-1">
+              {shelfBooks
+                .filter((b) => (!!b.abookId || b.durationMs > 0) && b.id !== book.id)
+                .filter((b) =>
+                  !audioPickerQuery.trim()
+                    ? true
+                    : b.title.toLowerCase().includes(audioPickerQuery.trim().toLowerCase()) ||
+                      b.authors.toLowerCase().includes(audioPickerQuery.trim().toLowerCase()),
+                )
+                .slice(0, 30)
+                .map((b) => {
+                  const selected = audioBook.id === b.id;
+                  return (
+                    <button
+                      key={b.id}
+                      type="button"
+                      onClick={() => {
+                        setPairedAudioBook(b);
+                        setShowAudioPane(true);
+                        setShowAudioPicker(false);
+                        void playBook(toPlayingBook(b));
+                      }}
+                      className={`w-full text-left p-2.5 rounded-2xl border flex items-center gap-3 transition cursor-pointer ${
+                        selected
+                          ? "st-accent-soft border-[#FF5500]/50"
+                          : "st-bg st-border hover:border-[#FF5500]/40"
+                      }`}
+                    >
+                      {b.coverUrl ? (
+                        <img
+                          src={b.coverUrl}
+                          alt={b.title}
+                          className="w-10 h-10 rounded-lg object-cover shrink-0"
+                        />
+                      ) : (
+                        <div className="w-10 h-10 rounded-lg st-surface-alt shrink-0" />
+                      )}
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold st-ink truncate">{b.title}</div>
+                        <div className="text-[11px] st-muted truncate">{b.authors}</div>
+                      </div>
+                      {selected && <Check className="w-4 h-4 text-[#FF5500] shrink-0" />}
+                    </button>
+                  );
+                })}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

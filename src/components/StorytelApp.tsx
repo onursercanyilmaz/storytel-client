@@ -1154,6 +1154,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
       {readListenBook && (
         <ReadAndListenView
           book={readListenBook}
+          shelfBooks={books}
           onClose={() => setReadListenBook(null)}
         />
       )}

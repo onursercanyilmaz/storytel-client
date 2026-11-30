@@ -64,8 +64,8 @@ export async function GET(request: Request) {
 
   const { searchParams } = new URL(request.url);
   const word = (searchParams.get("word") || "").trim();
-  if (!word || word.length > 100) {
-    return NextResponse.json({ error: "Geçersiz kelime." }, { status: 400 });
+  if (!word || word.length > 1800) {
+    return NextResponse.json({ error: "Geçersiz metin." }, { status: 400 });
   }
 
   const rawFrom = normalizeLangCode(searchParams.get("from") || searchParams.get("src"));
@@ -113,10 +113,10 @@ export async function GET(request: Request) {
       .then((r) => (r.ok ? r.json() : null))
       .catch(() => null),
 
-    // 3. Free Dictionary API (when English is either source or target, provides IPA phonetics and audio)
-    (sl === "en" || tl === "en")
+    // 3. Free Dictionary API (single-word English lookup for IPA phonetics & definitions)
+    (sl === "en" || tl === "en") && !/\s/.test(word)
       ? fetch(
-          `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word.split(/\s+/)[0])}`,
+          `https://api.dictionaryapi.dev/api/v2/entries/en/${encodeURIComponent(word)}`,
           { signal: AbortSignal.timeout(5000) },
         )
           .then((r) => (r.ok ? r.json() : null))
