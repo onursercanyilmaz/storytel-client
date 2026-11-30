@@ -27,7 +27,9 @@ export async function GET(
     const match = range.match(/bytes=(\d+)-(\d*)/);
     if (match) {
       const start = parseInt(match[1], 10);
-      const end = match[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+      const maxChunk = 2 * 1024 * 1024;
+      const requestedEnd = match[2] ? parseInt(match[2], 10) : start + maxChunk - 1;
+      const end = Math.min(requestedEnd, start + maxChunk * 2 - 1, total - 1);
       if (start >= total || start > end) {
         return new NextResponse(null, {
           status: 416,

@@ -423,7 +423,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
 
       if (!isLocal) {
         // Pre-fetch chapters & bookmarks so chapters list is ready
-        fetch(`/api/books/${encodeURIComponent(book.id)}`)
+        fetch(`/api/books/${encodeURIComponent(book.id)}?quick=1`)
           .then((r) => (r.ok ? r.json() : null))
           .then((detail) => {
             if (!detail) return;
@@ -448,6 +448,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(true);
       setIsBuffering(false);
     };
+    const onPlaying = () => {
+      setIsPlaying(true);
+      setIsBuffering(false);
+    };
     const onPause = () => {
       setIsPlaying(false);
     };
@@ -457,7 +461,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (pendingSeekRef.current !== null) {
         const target = pendingSeekRef.current;
         pendingSeekRef.current = null;
-        if (Number.isFinite(target) && target >= 0) {
+        if (Number.isFinite(target) && target >= 0 && Math.abs((audio.currentTime || 0) - target) > 1.5) {
           audio.currentTime = target;
           setCurrentTime(target);
         }
@@ -470,7 +474,7 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       if (pendingSeekRef.current !== null) {
         const target = pendingSeekRef.current;
         pendingSeekRef.current = null;
-        if (Number.isFinite(target) && target >= 0) {
+        if (Number.isFinite(target) && target >= 0 && Math.abs((audio.currentTime || 0) - target) > 1.5) {
           audio.currentTime = target;
           setCurrentTime(target);
         }
@@ -486,9 +490,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     };
 
     audio.addEventListener("play", onPlay);
+    audio.addEventListener("playing", onPlaying);
     audio.addEventListener("pause", onPause);
     audio.addEventListener("waiting", onWaiting);
     audio.addEventListener("canplay", onCanPlay);
+    audio.addEventListener("canplaythrough", onCanPlay);
     audio.addEventListener("loadedmetadata", onLoadedMetadata);
     audio.addEventListener("timeupdate", onTimeUpdate);
     audio.addEventListener("error", onError);
@@ -496,9 +502,11 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     return () => {
       audio.pause();
       audio.removeEventListener("play", onPlay);
+      audio.removeEventListener("playing", onPlaying);
       audio.removeEventListener("pause", onPause);
       audio.removeEventListener("waiting", onWaiting);
       audio.removeEventListener("canplay", onCanPlay);
+      audio.removeEventListener("canplaythrough", onCanPlay);
       audio.removeEventListener("loadedmetadata", onLoadedMetadata);
       audio.removeEventListener("timeupdate", onTimeUpdate);
       audio.removeEventListener("error", onError);
@@ -692,39 +700,17 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
         setDuration(book.durationMs / 1000);
       }
 
-      // Fetch metadata (position, chapters, bookmarks) in parallel
-      let initialSec =
+      const initialSec =
         typeof startSeconds === "number"
           ? startSeconds
           : (book.positionMs ?? 0) / 1000;
 
-      const isLocal = book.id.startsWith("local-");
-      if (!isLocal) {
-        try {
-          const detailRes = await fetch(`/api/books/${encodeURIComponent(book.id)}`);
-          if (detailRes.ok) {
-            const detail = await detailRes.json();
-            if (Array.isArray(detail.chapters)) setChapters(detail.chapters);
-            if (Array.isArray(detail.bookmarks)) setBookmarks(detail.bookmarks);
-            if (
-              typeof startSeconds !== "number" &&
-              typeof detail.positionMs === "number" &&
-              detail.positionMs > 0
-            ) {
-              initialSec = detail.positionMs / 1000;
-            }
-            if (detail.durationMs > 0) {
-              setDuration(detail.durationMs / 1000);
-            }
-          }
-        } catch {
-          // continue with stream
-        }
-      }
-
-      pendingSeekRef.current = initialSec;
+      pendingSeekRef.current = initialSec > 0 ? initialSec : null;
       setCurrentTime(initialSec);
 
+      const isLocal = book.id.startsWith("local-");
+
+      // Start streaming IMMEDIATELY without waiting for /api/books/[id] metadata
       if (isLocal) {
         audio.src = `/api/local-books/${encodeURIComponent(book.id)}/stream`;
       } else {
@@ -736,8 +722,40 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       audio.playbackRate = playbackRate;
       audio.volume = isMuted ? 0 : volume;
 
+      const playPromise = audio.play();
+
+      // Fetch metadata (position, chapters, bookmarks) in parallel in the background
+      if (!isLocal) {
+        void fetch(`/api/books/${encodeURIComponent(book.id)}?quick=1`)
+          .then((r) => (r.ok ? r.json() : null))
+          .then((detail) => {
+            if (!detail || currentBookRef.current?.id !== book.id) return;
+            if (Array.isArray(detail.chapters)) setChapters(detail.chapters);
+            if (Array.isArray(detail.bookmarks)) setBookmarks(detail.bookmarks);
+            if (detail.durationMs > 0) {
+              setDuration(detail.durationMs / 1000);
+            }
+            if (
+              typeof startSeconds !== "number" &&
+              typeof detail.positionMs === "number" &&
+              detail.positionMs > 0
+            ) {
+              const serverSec = detail.positionMs / 1000;
+              if (Math.abs((audio.currentTime || 0) - serverSec) > 3) {
+                if (audio.readyState >= 1) {
+                  audio.currentTime = serverSec;
+                  setCurrentTime(serverSec);
+                } else {
+                  pendingSeekRef.current = serverSec;
+                }
+              }
+            }
+          })
+          .catch(() => {});
+      }
+
       try {
-        await audio.play();
+        await playPromise;
       } catch {
         setIsBuffering(false);
       }

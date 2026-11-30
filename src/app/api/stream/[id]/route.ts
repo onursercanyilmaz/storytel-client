@@ -7,6 +7,75 @@ import { findDownloadedFile } from "@/lib/downloads";
 // Short-lived in-memory cache of signed CDN URLs so Range requests don't
 // re-hit api.storytel.net on every seek!
 const streamUrlCache = new Map<string, { url: string; expiresAt: number }>();
+const inFlightUrlLookups = new Map<string, Promise<string>>();
+
+// Cap open-ended Range requests (e.g. "bytes=0-") to 2 MB chunks so the browser
+// starts playback immediately ("stream as it downloads") instead of pulling 200 MB.
+const STREAM_CHUNK_BYTES = 2 * 1024 * 1024;
+
+function buildBoundedRangeHeader(rangeHeader: string | null): string | null {
+  if (!rangeHeader) return null;
+  const match = rangeHeader.match(/bytes=(\d+)-(\d*)/i);
+  if (!match) return rangeHeader;
+
+  const start = parseInt(match[1], 10);
+  if (Number.isNaN(start) || start < 0) return rangeHeader;
+
+  if (!match[2]) {
+    return `bytes=${start}-${start + STREAM_CHUNK_BYTES - 1}`;
+  }
+
+  const requestedEnd = parseInt(match[2], 10);
+  if (Number.isNaN(requestedEnd) || requestedEnd < start) return rangeHeader;
+
+  const cappedEnd = Math.min(requestedEnd, start + STREAM_CHUNK_BYTES * 2 - 1);
+  return `bytes=${start}-${cappedEnd}`;
+}
+
+async function resolveSignedUrl(
+  id: string,
+  fetcher: () => Promise<string>,
+  forceRefresh = false,
+): Promise<string> {
+  const now = Date.now();
+  if (!forceRefresh) {
+    const cached = streamUrlCache.get(id);
+    if (cached && cached.expiresAt > now) {
+      return cached.url;
+    }
+  }
+
+  const existing = inFlightUrlLookups.get(id);
+  if (existing && !forceRefresh) return existing;
+
+  const promise = fetcher()
+    .then((url) => {
+      streamUrlCache.set(id, { url, expiresAt: Date.now() + 10 * 60 * 1000 });
+      return url;
+    })
+    .finally(() => {
+      inFlightUrlLookups.delete(id);
+    });
+
+  inFlightUrlLookups.set(id, promise);
+  return promise;
+}
+
+function combineSignals(requestSignal: AbortSignal, timeoutMs: number): AbortSignal {
+  const timeoutSignal = AbortSignal.timeout(timeoutMs);
+  if (typeof AbortSignal.any === "function") {
+    return AbortSignal.any([requestSignal, timeoutSignal]);
+  }
+  const controller = new AbortController();
+  const onAbort = () => controller.abort();
+  if (requestSignal.aborted) {
+    controller.abort();
+  } else {
+    requestSignal.addEventListener("abort", onAbort, { once: true });
+    timeoutSignal.addEventListener("abort", onAbort, { once: true });
+  }
+  return controller.signal;
+}
 
 export async function GET(
   request: Request,
@@ -30,7 +99,8 @@ export async function GET(
       if (range) {
         const match = range.match(/bytes=(\d*)-(\d*)/);
         const start = match?.[1] ? parseInt(match[1], 10) : 0;
-        const end = match?.[2] ? Math.min(parseInt(match[2], 10), total - 1) : total - 1;
+        const requestedEnd = match?.[2] ? parseInt(match[2], 10) : total - 1;
+        const end = Math.min(requestedEnd, start + STREAM_CHUNK_BYTES - 1, total - 1);
 
         if (start >= total || start > end) {
           return new NextResponse(null, {
@@ -68,24 +138,27 @@ export async function GET(
       });
     }
 
-    // 2. Otherwise proxy Storytel CDN signed URL with Range support
-    const now = Date.now();
-    let cached = streamUrlCache.get(id);
-    if (!cached || cached.expiresAt <= now) {
-      const signedUrl = await auth.client.getAudioStreamUrl(id, abookId);
-      cached = { url: signedUrl, expiresAt: now + 10 * 60 * 1000 }; // 10 min
-      streamUrlCache.set(id, cached);
+    // 2. Otherwise proxy Storytel CDN signed URL with bounded Range chunks & abort propagation
+    let signedUrl = await resolveSignedUrl(id, () =>
+      auth.client.getAudioStreamUrl(id, abookId),
+    );
+
+    const boundedRange = buildBoundedRangeHeader(range);
+    const upstreamHeaders: Record<string, string> = {};
+    if (boundedRange) {
+      upstreamHeaders["Range"] = boundedRange;
     }
 
-    const upstreamHeaders: Record<string, string> = {};
-    if (range) upstreamHeaders["Range"] = range;
+    const signal = combineSignals(request.signal, 20000);
+    let upstream = await fetch(signedUrl, { headers: upstreamHeaders, signal });
 
-    let upstream = await fetch(cached.url, { headers: upstreamHeaders });
     if (upstream.status === 403 || upstream.status === 401) {
-      // Signed URL expired — refresh once
-      const freshUrl = await auth.client.getAudioStreamUrl(id, abookId);
-      streamUrlCache.set(id, { url: freshUrl, expiresAt: now + 10 * 60 * 1000 });
-      upstream = await fetch(freshUrl, { headers: upstreamHeaders });
+      signedUrl = await resolveSignedUrl(
+        id,
+        () => auth.client.getAudioStreamUrl(id, abookId),
+        true,
+      );
+      upstream = await fetch(signedUrl, { headers: upstreamHeaders, signal });
     }
 
     const resHeaders = new Headers();
@@ -94,6 +167,7 @@ export async function GET(
       upstream.headers.get("content-type") || "audio/mpeg",
     );
     resHeaders.set("Accept-Ranges", "bytes");
+    resHeaders.set("Cache-Control", "private, no-transform");
     for (const h of ["content-length", "content-range", "etag"]) {
       const val = upstream.headers.get(h);
       if (val) resHeaders.set(h, val);
@@ -104,6 +178,9 @@ export async function GET(
       headers: resHeaders,
     });
   } catch (err) {
+    if (err instanceof Error && err.name === "AbortError") {
+      return new NextResponse(null, { status: 499 });
+    }
     return handleApiError(err);
   }
 }

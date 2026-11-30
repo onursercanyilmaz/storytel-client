@@ -39,7 +39,7 @@ async function probeAssetBytes(
 }
 
 export async function GET(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ id: string }> },
 ) {
   const auth = await requireStorytelClient();
@@ -47,6 +47,7 @@ export async function GET(
 
   try {
     const { id } = await context.params;
+    const quick = new URL(request.url).searchParams.get("quick") === "1";
     const [details, chapters, bookmarks, positionMs] = await Promise.all([
       auth.client.getBookDetails(id).catch(() => null),
       auth.client.getChapters(id).catch(() => []),
@@ -80,7 +81,7 @@ export async function GET(
 
     const tasks: Promise<void>[] = [];
 
-    if (audioBytes === null && abook) {
+    if (!quick && audioBytes === null && abook) {
       tasks.push(
         (async () => {
           const probed = await probeAssetBytes(() =>
@@ -93,7 +94,7 @@ export async function GET(
       );
     }
 
-    if (ebookBytes === null && ebook) {
+    if (!quick && ebookBytes === null && ebook) {
       tasks.push(
         (async () => {
           ebookBytes = await probeAssetBytes(() =>
