@@ -292,6 +292,8 @@ export default function BookDetailModal({
           <button
             type="button"
             onClick={onClose}
+            aria-label="Kapat"
+            data-tv-close="true"
             className="absolute top-4 right-4 p-2 rounded-full st-surface border st-border st-muted hover:text-[#FF5500] cursor-pointer"
           >
             <X className="w-4 h-4" />

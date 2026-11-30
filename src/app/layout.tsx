@@ -1,6 +1,7 @@
 import type { Metadata, Viewport } from "next";
 import { Lora, Plus_Jakarta_Sans } from "next/font/google";
 import "./globals.css";
+import TvNavigationSupport from "@/components/TvNavigationSupport";
 
 const sans = Plus_Jakarta_Sans({
   subsets: ["latin", "latin-ext"],
@@ -39,6 +40,7 @@ export default function RootLayout({
   return (
     <html lang="tr" className={`dark ${sans.variable} ${serif.variable}`}>
       <body className="font-sans antialiased selection:bg-[#FF5500]/25 selection:text-[#FF5500]">
+        <TvNavigationSupport />
         {children}
       </body>
     </html>

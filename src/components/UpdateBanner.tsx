@@ -22,6 +22,9 @@ export default function UpdateBanner() {
   const [dismissed, setDismissed] = useState(false);
 
   useEffect(() => {
+    if (typeof window !== "undefined" && window.storytelAndroidTv?.isAndroidTv) {
+      return;
+    }
     const bridge = typeof window !== "undefined" ? window.storytelDesktop : undefined;
 
     if (bridge?.isElectron) {

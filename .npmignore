@@ -5,6 +5,8 @@
 .next/cache/
 .next/dev/
 dist-electron/
+dist-android/
+android/
 docs/
 electron/
 src/

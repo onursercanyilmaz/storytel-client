@@ -65,6 +65,10 @@ export default function LoginView({ onSuccess }: LoginViewProps) {
     setError("");
     setSsoState("launching");
     setSsoMessage("Storytel giriş penceresi açılıyor...");
+    if (typeof window !== "undefined" && window.storytelAndroidTv?.isAndroidTv && window.storytelAndroidTv.startSsoLogin) {
+      window.storytelAndroidTv.startSsoLogin();
+      return;
+    }
     try {
       const res = await fetch("/api/auth/sso/start", { method: "POST" });
       const data = await res.json();

@@ -1,0 +1,75 @@
+name: Build Android TV APK
+
+on:
+  push:
+    branches:
+      - android-tv
+  workflow_dispatch:
+    inputs:
+      tag_name:
+        description: "Optional GitHub Release tag to upload APK (e.g. v1.1.5-tv)"
+        required: false
+        default: ""
+
+permissions:
+  contents: write
+
+jobs:
+  build-android-tv:
+    name: Build Android TV (.apk)
+    runs-on: ubuntu-latest
+    steps:
+      - name: Checkout code
+        uses: actions/checkout@v4
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: 22
+          cache: "npm"
+
+      - name: Setup Java 21
+        uses: actions/setup-java@v4
+        with:
+          distribution: temurin
+          java-version: 21
+
+      - name: Setup Gradle
+        uses: gradle/actions/setup-gradle@v4
+        with:
+          gradle-version: 9.4.1
+
+      - name: Install dependencies & run checks
+        run: |
+          npm ci
+          npm run typecheck
+
+      - name: Build Android TV APK
+        run: npm run android:build
+
+      - name: Verify APK manifest & assets
+        run: |
+          APK=$(ls dist-android/*.apk | head -n 1)
+          echo "Built APK: $APK"
+          ls -lh "$APK"
+          unzip -l "$APK" | grep "assets/web/index.html"
+
+      - name: Upload APK Artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: storytel-client-android-tv-apk
+          path: dist-android/*.apk
+
+      - name: Publish APK to GitHub Release (if tag provided)
+        if: inputs.tag_name != ''
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: ${{ inputs.tag_name }}
+          name: "storytel-client ${{ inputs.tag_name }} (Android TV)"
+          token: ${{ secrets.GITHUB_TOKEN }}
+          draft: false
+          prerelease: false
+          generate_release_notes: true
+          files: dist-android/*.apk
+        env:
+          GITHUB_TOKEN: ${{ secrets.GITHUB_TOKEN }}

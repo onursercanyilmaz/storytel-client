@@ -120,3 +120,30 @@ input[type="range"].audio-slider::-webkit-slider-thumb {
   margin-top: -4.5px;
   box-shadow: 0 0 0 3px rgba(255, 85, 0, 0.22);
 }
+
+/* Android TV 10-foot UI & D-Pad Focus Ring */
+html.tv-mode {
+  font-size: 18px;
+}
+
+.tv-mode body {
+  padding: env(safe-area-inset-top, 10px) env(safe-area-inset-right, 16px) env(safe-area-inset-bottom, 10px) env(safe-area-inset-left, 16px);
+}
+
+.tv-mode button:focus,
+.tv-mode a:focus,
+.tv-mode input:focus,
+.tv-mode select:focus,
+.tv-mode [role="button"]:focus,
+.tv-mode [tabindex]:focus {
+  outline: 3px solid #FF5500 !important;
+  outline-offset: 3px !important;
+  box-shadow: 0 0 0 6px rgba(255, 85, 0, 0.25) !important;
+  transform: scale(1.02);
+  transition: transform 0.14s ease, box-shadow 0.14s ease;
+}
+
+.tv-mode [data-tv-scroll="reader"]:focus {
+  transform: none;
+  outline-offset: -3px !important;
+}

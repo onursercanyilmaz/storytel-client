@@ -42,6 +42,7 @@
     "typecheck": "tsc --noEmit",
     "test": "tsx --test tests/*.test.ts",
     "desktop:build": "next build && electron-builder",
+    "android:build": "node scripts/build-android-tv.js",
     "prepublishOnly": "npm run build"
   },
   "dependencies": {

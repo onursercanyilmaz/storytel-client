@@ -236,14 +236,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     }
   }, [ambienceSound]);
 
-  // Electron Desktop bridge (Mini Mode & Tray commands)
+  // Electron Desktop & Android TV media command bridge
   useEffect(() => {
     const bridge = typeof window !== "undefined" ? window.storytelDesktop : undefined;
-    if (!bridge?.isElectron) return;
-    setIsElectronApp(true);
-    void bridge.getMiniMode?.().then((v) => setIsElectronMini(Boolean(v))).catch(() => {});
-    const unsubMini = bridge.onMiniModeChange?.((v) => setIsElectronMini(v));
-    const unsubTray = bridge.onTrayCommand?.((cmd) => {
+    const handleMediaCmd = (cmd: "toggle-play" | "skip-back" | "skip-forward") => {
       if (cmd === "toggle-play") {
         const audio = audioRef.current;
         if (!audio || !currentBookRef.current) return;
@@ -267,8 +263,24 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
           setCurrentTime(next);
         }
       }
-    });
+    };
+
+    const onTvCmd = (ev: Event) => {
+      const cmd = (ev as CustomEvent<"toggle-play" | "skip-back" | "skip-forward">).detail;
+      if (cmd) handleMediaCmd(cmd);
+    };
+    window.addEventListener("storytel-tv-command", onTvCmd);
+
+    let unsubMini: (() => void) | undefined;
+    let unsubTray: (() => void) | undefined;
+    if (bridge?.isElectron) {
+      setIsElectronApp(true);
+      void bridge.getMiniMode?.().then((v) => setIsElectronMini(Boolean(v))).catch(() => {});
+      unsubMini = bridge.onMiniModeChange?.((v) => setIsElectronMini(v));
+      unsubTray = bridge.onTrayCommand?.(handleMediaCmd);
+    }
     return () => {
+      window.removeEventListener("storytel-tv-command", onTvCmd);
       unsubMini?.();
       unsubTray?.();
     };
@@ -279,6 +291,10 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
       isPlaying,
       title: currentBook?.title || "",
     });
+    window.storytelAndroidTv?.sendPlayerState?.(
+      isPlaying,
+      currentBook?.title || "",
+    );
   }, [isPlaying, currentBook?.title]);
 
   const toggleElectronMini = useCallback(async () => {

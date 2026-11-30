@@ -647,6 +647,7 @@ export default function ReadAndListenView({
           <button
             type="button"
             onClick={onClose}
+            data-tv-close="true"
             className="px-3 py-1.5 rounded-full st-bg border st-border hover:border-[#FF5500] text-xs font-bold st-ink flex items-center gap-1.5 transition cursor-pointer shrink-0"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
@@ -1068,6 +1069,8 @@ export default function ReadAndListenView({
           ) : (
           <div
             ref={readerScrollRef}
+            data-tv-scroll="reader"
+            tabIndex={0}
             onMouseUp={handleTextSelection}
             onDoubleClick={handleTextSelection}
             className="flex-1 overflow-y-auto px-6 sm:px-12 py-10"

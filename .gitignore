@@ -15,9 +15,16 @@ next-env.d.ts
 .env
 .env*.local
 
-# Desktop Build Artifacts
+# Desktop & Android Build Artifacts
 dist-electron/
+dist-android/
 release-pkg/
+android/.gradle/
+android/build/
+android/app/build/
+android/local.properties
+android/app/src/main/assets/web/
+.api-export-backup/
 
 # OS / Logs
 .DS_Store
