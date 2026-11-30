@@ -1004,9 +1004,15 @@ export function PlayerProvider({ children }: { children: React.ReactNode }) {
     });
   }, [currentBook, activeChapter, skip, seek, syncPositionNow]);
 
-  // Keyboard shortcuts (ignored when typing in inputs/textareas)
+  // Keyboard shortcuts (desktop/web only; TV uses D-pad for navigation and hardware media keys for seek)
   useEffect(() => {
     const onKeyDown = (e: KeyboardEvent) => {
+      if (e.defaultPrevented) return;
+      const isTv =
+        Boolean(window.storytelAndroidTv?.isAndroidTv) ||
+        /AndroidTV|StorytelAndroidTV/i.test(navigator.userAgent);
+      if (isTv) return;
+
       const tag = (e.target as HTMLElement)?.tagName;
       if (tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT") return;
       if (!currentBookRef.current) return;
