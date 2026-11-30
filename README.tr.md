@@ -53,6 +53,8 @@ storytel-client --port 3000
 **CLI Parametreleri:** `--port <sayı>` (varsayılan `3000`), `--no-open` (tarayıcıyı otomatik açma), `--help`.  
 Şifreli oturumunuz, profilleriniz, kelime defteriniz ve çevrimdışı MP3'leriniz güvenle `~/.storytel-client` dizininde saklanır. Masaüstü kurulum paketleri (`.exe`, `.deb`, `.AppImage`, `.dmg`) için [Releases](https://github.com/onursercanyilmaz/storytel-client/releases) sayfasını ziyaret edebilirsiniz.
 
+> **Windows SmartScreen Notu:** Windows `.exe` paketleri henüz ticari bir kod imzalama sertifikasıyla imzalanmadığı için Windows SmartScreen *"Windows kişisel bilgisayarınızı korudu"* uyarısı gösterebilir. Devam etmek için **Ek bilgi (More info) → Yine de çalıştır (Run anyway)** adımlarını izleyin.
+
 ---
 
 ## 💡 Neden Bu Projeyi Yaptık?

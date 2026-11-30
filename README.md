@@ -53,6 +53,8 @@ storytel-client --port 3000
 **CLI Flags:** `--port <number>` (default `3000`), `--no-open` (skip auto-opening browser), `--help`.  
 Your encrypted session, profiles, vocabulary, highlights, and offline MP3s are stored safely in `~/.storytel-client`. Desktop installers (`.exe`, `.deb`, `.AppImage`, `.dmg`) are also available on the [Releases](https://github.com/onursercanyilmaz/storytel-client/releases) page.
 
+> **Windows SmartScreen Note:** Because the Windows `.exe` builds are not yet signed with a commercial EV/OV certificate, Windows SmartScreen may show *"Windows protected your PC"*. Click **More info → Run anyway** to proceed.
+
 ---
 
 ## 💡 Why We Built This

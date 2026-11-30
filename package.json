@@ -1,6 +1,6 @@
 {
   "name": "storytel-client",
-  "version": "1.1.4",
+  "version": "1.1.5",
   "description": "Unofficial, security-first local web & PWA desktop client for Storytel audiobooks with Google SSO, offline MP3 downloads, custom collections, and Storytel-inspired UI.",
   "author": "Onur Sercan Yılmaz <onursercanyilmaz@users.noreply.github.com>",
   "homepage": "https://onursercanyilmaz.github.io/storytel-client/",
@@ -133,7 +133,11 @@
       ],
       "category": "public.app-category.music",
       "icon": "public/icon.png",
-      "artifactName": "Storytel-Client-${version}-${arch}.${ext}"
+      "artifactName": "Storytel-Client-${version}-${arch}.${ext}",
+      "hardenedRuntime": true,
+      "gatekeeperAssess": false,
+      "entitlements": "electron/entitlements.mac.plist",
+      "entitlementsInherit": "electron/entitlements.mac.plist"
     }
   }
 }
