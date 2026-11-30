@@ -145,7 +145,9 @@ html.tv-mode {
 
 .tv-mode [data-tv-scroll="reader"]:focus {
   transform: none;
-  outline-offset: -3px !important;
+  outline: 2px solid rgba(255, 85, 0, 0.35) !important;
+  outline-offset: -2px !important;
+  box-shadow: none !important;
 }
 
 .tv-mode [data-hide-on-tv="true"] {

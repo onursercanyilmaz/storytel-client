@@ -154,6 +154,7 @@ export default function TvNavigationSupport() {
           active.scrollTop + active.clientHeight >= active.scrollHeight - 2;
         if ((e.key === "ArrowDown" && !atBottom) || (e.key === "ArrowUp" && !atTop)) {
           e.preventDefault();
+          window.dispatchEvent(new CustomEvent("storytel-reader-manual-scroll"));
           active.scrollBy({ top: delta, behavior: "smooth" });
           return;
         }

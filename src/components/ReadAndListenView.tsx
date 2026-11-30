@@ -564,12 +564,22 @@ export default function ReadAndListenView({
         Math.min(1, (ratio - match.startRatio) / span),
       );
       const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      const targetTop = Math.round(maxScroll * inChapterRatio);
+      const targetTop = Math.max(
+        0,
+        Math.min(maxScroll, Math.round(el.scrollHeight * inChapterRatio - el.clientHeight * 0.35)),
+      );
       if (Math.abs(el.scrollTop - targetTop) > 40) {
         el.scrollTo({ top: targetTop, behavior: "smooth" });
       }
     }
   }, [autoSync, ebook, isSameAudioBook, currentTime, duration, chapterRanges, chapterIdx]);
+
+  // Pause auto-sync immediately when the user manually scrolls the reader (TV D-pad, wheel, touch)
+  useEffect(() => {
+    const pauseSync = () => setAutoSync(false);
+    window.addEventListener("storytel-reader-manual-scroll", pauseSync);
+    return () => window.removeEventListener("storytel-reader-manual-scroll", pauseSync);
+  }, []);
 
   // Upload local .epub or .pdf fallback
   const handleLocalFileUpload = async (
@@ -1071,9 +1081,15 @@ export default function ReadAndListenView({
             ref={readerScrollRef}
             data-tv-scroll="reader"
             tabIndex={0}
+            onWheel={() => {
+              if (autoSync) setAutoSync(false);
+            }}
+            onTouchMove={() => {
+              if (autoSync) setAutoSync(false);
+            }}
             onMouseUp={handleTextSelection}
             onDoubleClick={handleTextSelection}
-            className="flex-1 overflow-y-auto px-6 sm:px-12 py-10"
+            className="flex-1 overflow-y-auto px-6 sm:px-12 py-8 sm:py-10 scroll-py-6"
           >
             {ebookLoading ? (
               <div className="h-full flex flex-col items-center justify-center gap-3 opacity-70">
