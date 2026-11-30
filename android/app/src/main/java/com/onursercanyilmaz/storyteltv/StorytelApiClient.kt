@@ -4,6 +4,8 @@ import android.util.Base64
 import org.json.JSONArray
 import org.json.JSONObject
 import java.io.ByteArrayOutputStream
+import java.io.File
+import java.io.FileOutputStream
 import java.net.HttpURLConnection
 import java.net.URL
 import java.net.URLEncoder
@@ -76,6 +78,43 @@ object StorytelApiClient {
         val respHeaders = conn.headerFields.filterKeys { it != null }
         conn.disconnect()
         return HttpResult(status, respHeaders, bytes)
+    }
+
+    /**
+     * Streams a large binary download (EPUB, MP3) directly to disk with an 8KB buffer
+     * to avoid large contiguous ByteArray allocations on constrained TV heaps.
+     */
+    fun downloadToFile(
+        urlStr: String,
+        destFile: File,
+        timeoutMs: Int = 35000
+    ): Pair<Int, String> {
+        val conn = (URL(urlStr).openConnection() as HttpURLConnection).apply {
+            requestMethod = "GET"
+            instanceFollowRedirects = true
+            connectTimeout = timeoutMs
+            readTimeout = timeoutMs
+        }
+        return try {
+            val status = conn.responseCode
+            val contentType = conn.getHeaderField("Content-Type") ?: ""
+            if (status in 200..299) {
+                destFile.parentFile?.mkdirs()
+                conn.inputStream.use { input ->
+                    FileOutputStream(destFile).use { output ->
+                        val buf = ByteArray(16384)
+                        while (true) {
+                            val n = input.read(buf)
+                            if (n <= 0) break
+                            output.write(buf, 0, n)
+                        }
+                    }
+                }
+            }
+            status to contentType
+        } finally {
+            conn.disconnect()
+        }
     }
 
     fun loginWithEmailPassword(email: String, password: String): Pair<String, String> {

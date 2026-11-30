@@ -228,6 +228,8 @@ class LocalApiServer(
                 errorJson(out, e.message ?: "Storytel hatası.", e.statusCode)
             } catch (e: Exception) {
                 errorJson(out, e.message ?: "Sunucu hatası.", 500)
+            } catch (e: Throwable) {
+                errorJson(out, e.message ?: "Bellek / sunucu hatası.", 500)
             }
         }
     }
@@ -623,32 +625,52 @@ class LocalApiServer(
                 val s = requireSession(out) ?: return
                 val id = URLDecoder.decode(path.removePrefix("/api/ebook/"), "UTF-8")
                 val ebookId = query["ebookId"]
-                val cached = ebookCache[id]
-                if (cached != null && System.currentTimeMillis() - cached.second < 30 * 60_000L) {
-                    json(out, cached.first)
+                val safeId = id.replace(Regex("[^a-zA-Z0-9_-]"), "_")
+                val ebookDir = File(context.cacheDir, "epubs").apply { mkdirs() }
+                val cachedJsonFile = File(ebookDir, "$safeId.parsed.json")
+                if (cachedJsonFile.exists() && System.currentTimeMillis() - cachedJsonFile.lastModified() < 24 * 3600_000L) {
+                    val b = cachedJsonFile.readBytes()
+                    android.util.Log.i("StorytelEpub", "cache-hit id=$id bytes=${b.size}")
+                    writeResponse(out, 200, "application/json; charset=utf-8", b)
                     return
                 }
+                val t0 = System.currentTimeMillis()
+                android.util.Log.i("StorytelEpub", "start id=$id")
                 val dlUrl = StorytelApiClient.getEbookDownloadUrl(s, id, ebookId)
-                val res = StorytelApiClient.rawRequest(dlUrl, timeoutMs = 30000)
-                if (res.status !in 200..299) {
-                    errorJson(out, "E-kitap indirilemedi (HTTP ${res.status}).", res.status); return
+                val t1 = System.currentTimeMillis()
+                android.util.Log.i("StorytelEpub", "url id=$id ms=${t1 - t0}")
+                val tmpFile = File(ebookDir, "$safeId-${System.nanoTime()}.epub.tmp")
+                try {
+                    val (status, ct) = StorytelApiClient.downloadToFile(dlUrl, tmpFile, timeoutMs = 45000)
+                    val t2 = System.currentTimeMillis()
+                    android.util.Log.i("StorytelEpub", "dl id=$id status=$status bytes=${tmpFile.length()} ms=${t2 - t1}")
+                    if (status !in 200..299) {
+                        errorJson(out, "E-kitap indirilemedi (HTTP $status).", status); return
+                    }
+                    if (ct.contains("text/html", ignoreCase = true)) {
+                        errorJson(out, "Bu eserin Storytel üzerinde indirilebilir e-kitap (EPUB) sürümü bulunmuyor.", 404); return
+                    }
+                    val parsed = EpubParser.parseEpubFile(tmpFile)
+                    val t3 = System.currentTimeMillis()
+                    android.util.Log.i("StorytelEpub", "parsed id=$id chapters=${parsed.optJSONArray("chapters")?.length()} ms=${t3 - t2}")
+                    if (parsed.optBoolean("drmProtected", false)) {
+                        json(out, JSONObject().apply {
+                            put("drmProtected", true)
+                            put("error", "Bu e-kitap DRM korumalı olduğu için doğrudan açılamıyor.")
+                        }, 422)
+                        return
+                    }
+                    if ((parsed.optJSONArray("chapters")?.length() ?: 0) == 0) {
+                        errorJson(out, "E-kitap içinde okunabilir bölüm bulunamadı.", 422); return
+                    }
+                    val jsonBytes = parsed.toString().toByteArray(Charsets.UTF_8)
+                    val t4 = System.currentTimeMillis()
+                    android.util.Log.i("StorytelEpub", "serialized id=$id jsonBytes=${jsonBytes.size} ms=${t4 - t3}")
+                    try { cachedJsonFile.writeBytes(jsonBytes) } catch (_: Exception) {}
+                    writeResponse(out, 200, "application/json; charset=utf-8", jsonBytes)
+                } finally {
+                    try { tmpFile.delete() } catch (_: Exception) {}
                 }
-                if ((res.header("content-type") ?: "").contains("text/html")) {
-                    errorJson(out, "Bu eserin Storytel üzerinde indirilebilir e-kitap (EPUB) sürümü bulunmuyor.", 404); return
-                }
-                val parsed = EpubParser.parseEpubBytes(res.body)
-                if (parsed.optBoolean("drmProtected", false)) {
-                    json(out, JSONObject().apply {
-                        put("drmProtected", true)
-                        put("error", "Bu e-kitap DRM korumalı olduğu için doğrudan açılamıyor.")
-                    }, 422)
-                    return
-                }
-                if ((parsed.optJSONArray("chapters")?.length() ?: 0) == 0) {
-                    errorJson(out, "E-kitap içinde okunabilir bölüm bulunamadı.", 422); return
-                }
-                ebookCache[id] = parsed to System.currentTimeMillis()
-                json(out, parsed)
             }
 
             path == "/api/bookmarks/position" && (method == "PUT" || method == "POST") -> {
@@ -914,11 +936,14 @@ class LocalApiServer(
                     val title = b.optString("title", "Kitap #$id")
                     val abookId = b.optString("abookId", "").ifEmpty { null }
                     val audioUrl = StorytelApiClient.getAudioStreamUrl(s, id, abookId)
-                    val res = StorytelApiClient.rawRequest(audioUrl, timeoutMs = 120000)
-                    if (res.status !in 200..299) { errorJson(out, "İndirme başarısız.", res.status); return }
-                    File(store.downloadsDir, "$id.mp3").writeBytes(res.body)
+                    val outFile = File(store.downloadsDir, "$id.mp3")
+                    val (status, _) = StorytelApiClient.downloadToFile(audioUrl, outFile, timeoutMs = 300000)
+                    if (status !in 200..299) {
+                        try { outFile.delete() } catch (_: Exception) {}
+                        errorJson(out, "İndirme başarısız.", status); return
+                    }
                     store.recordDownloadMeta(id, title)
-                    json(out, JSONObject().put("started", true).put("downloaded", true).put("bytes", res.body.size))
+                    json(out, JSONObject().put("started", true).put("downloaded", true).put("bytes", outFile.length()))
                 } else if (method == "DELETE") {
                     store.deleteDownload(id)
                     json(out, JSONObject().put("deleted", true))
