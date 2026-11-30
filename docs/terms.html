@@ -1,0 +1,153 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Terms of Use — storytel-client</title>
+    <meta name="description" content="Terms of Use and MIT License notice for storytel-client." />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="hero-glow" aria-hidden="true"></div>
+
+    <header class="navbar">
+      <div class="container navbar-inner">
+        <a href="index.html" class="brand">
+          <img src="favicon.svg" alt="storytel-client" />
+          <span>storytel-client</span>
+        </a>
+        <nav class="nav-links">
+          <a href="index.html#download" data-i18n="nav.home">Home</a>
+          <a href="privacy.html" data-i18n="nav.privacy">Privacy Policy</a>
+          <a href="terms.html" class="nav-active" data-i18n="nav.terms">Terms of Use</a>
+          <a href="disclaimer.html" data-i18n="nav.disclaimer">Disclaimer</a>
+        </nav>
+        <div class="nav-actions">
+          <button id="langToggle" class="lang-btn" type="button">TR</button>
+          <a href="index.html#download" class="btn btn-primary btn-sm" data-i18n="nav.download">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="legal-page">
+      <div class="container legal-container">
+        <div class="section-kicker" data-i18n="kicker">Legal &amp; License</div>
+        <h1 class="legal-title" data-i18n="title">Terms of Use</h1>
+        <p class="legal-meta" data-i18n="updated">Last updated: November 30, 2026 · MIT Open Source Software</p>
+
+        <article class="legal-card" data-i18n="body">
+          <section>
+            <h2>1. Acceptance of Terms</h2>
+            <p>By downloading, installing, or running <code>storytel-client</code> (Desktop app, Web/PWA, or npm CLI), you agree to these Terms of Use and the accompanying <a href="https://github.com/onursercanyilmaz/storytel-client/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="link-accent">MIT License</a>.</p>
+          </section>
+
+          <section>
+            <h2>2. Personal Use &amp; Active Subscription Requirement</h2>
+            <ul>
+              <li><code>storytel-client</code> is strictly intended for <strong>personal, non-commercial use</strong> with your own active, legitimate Storytel account and subscription.</li>
+              <li>Offline downloads (MP3/EPUB/PDF) are intended solely for your personal offline reading and listening convenience. You must <strong>not</strong> redistribute, share, sell, or publish copyrighted audiobooks or e-books obtained through your account.</li>
+              <li>You are responsible for complying with Storytel AB's applicable Terms of Service and copyright laws in your jurisdiction.</li>
+            </ul>
+          </section>
+
+          <section>
+            <h2>3. Open-Source License (MIT)</h2>
+            <p>The source code of <code>storytel-client</code> is licensed under the MIT License. You are free to inspect, fork, modify, and distribute the software in accordance with the MIT License terms, provided the copyright and permission notices are preserved.</p>
+          </section>
+
+          <section>
+            <h2>4. No Warranty &amp; Limitation of Liability</h2>
+            <p>THE SOFTWARE IS PROVIDED "AS IS", WITHOUT WARRANTY OF ANY KIND, EXPRESS OR IMPLIED, INCLUDING BUT NOT LIMITED TO THE WARRANTIES OF MERCHANTABILITY, FITNESS FOR A PARTICULAR PURPOSE AND NONINFRINGEMENT. Because <code>storytel-client</code> relies on third-party service endpoints that may change without notice, uninterrupted availability is not guaranteed.</p>
+          </section>
+
+          <section>
+            <h2>5. Changes to These Terms</h2>
+            <p>These terms may be updated in future releases. Continued use of the software after updates constitutes acceptance of the revised terms.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer>
+      <div class="container">
+        <div class="footer-links">
+          <a href="index.html">Home</a>
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Use</a>
+          <a href="disclaimer.html">Disclaimer</a>
+          <a href="https://github.com/onursercanyilmaz/storytel-client" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+        <p><strong>storytel-client</strong> · MIT License · Open Source</p>
+        <p>Unofficial client for personal use. Not affiliated with or endorsed by Storytel AB.</p>
+      </div>
+    </footer>
+
+    <script>
+      const content = {
+        en: {
+          "nav.home": "Home",
+          "nav.privacy": "Privacy Policy",
+          "nav.terms": "Terms of Use",
+          "nav.disclaimer": "Disclaimer",
+          "nav.download": "Download",
+          "kicker": "Legal & License",
+          "title": "Terms of Use",
+          "updated": "Last updated: November 30, 2026 · MIT Open Source Software"
+        },
+        tr: {
+          "nav.home": "Ana Sayfa",
+          "nav.privacy": "Gizlilik Politikası",
+          "nav.terms": "Kullanım Koşulları",
+          "nav.disclaimer": "Yasal Uyarı",
+          "nav.download": "İndir",
+          "kicker": "Yasal & Lisans",
+          "title": "Kullanım Koşulları",
+          "updated": "Son güncelleme: 30 Kasım 2026 · MIT Açık Kaynak Yazılım"
+        }
+      };
+      const bodyTr = `
+        <section>
+          <h2>1. Koşulların Kabulü</h2>
+          <p><code>storytel-client</code> yazılımını (Masaüstü, Web/PWA veya npm CLI) indirerek, kurarak veya çalıştırarak bu Kullanım Koşullarını ve <a href="https://github.com/onursercanyilmaz/storytel-client/blob/main/LICENSE" target="_blank" rel="noopener noreferrer" class="link-accent">MIT Lisansını</a> kabul etmiş sayılırsınız.</p>
+        </section>
+        <section>
+          <h2>2. Kişisel Kullanım &amp; Aktif Abonelik Şartı</h2>
+          <ul>
+            <li><code>storytel-client</code> yalnızca kendi aktif Storytel hesabınız ve aboneliğinizle <strong>kişisel, ticari olmayan kullanım</strong> için tasarlanmıştır.</li>
+            <li>Çevrimdışı indirmeler (MP3/EPUB/PDF) yalnızca kendi kişisel çevrimdışı okuma ve dinleme kolaylığınız içindir. Telif hakkıyla korunan içerikleri dağıtamaz, paylaşamaz veya ticari amaçla kullanamazsınız.</li>
+            <li>Bulunduğunuz ülkenin telif hakları mevzuatına ve Storytel AB kullanım şartlarına uymak kullanıcının sorumluluğundadır.</li>
+          </ul>
+        </section>
+        <section>
+          <h2>3. Açık Kaynak Lisansı (MIT)</h2>
+          <p><code>storytel-client</code> kaynak kodu MIT Lisansı altında sunulmaktadır. Telif ve lisans bildirimlerini koruduğunuz sürece kodu inceleyebilir, çatallayabilir ve değiştirebilirsiniz.</p>
+        </section>
+        <section>
+          <h2>4. Garanti Reddi &amp; Sorumluluk Sınırı</h2>
+          <p>YAZILIM "OLDUĞU GİBİ" SUNULUR; TİCARİ ELVERİŞLİLİK VEYA BELİRLİ BİR AMACA UYGUNLUK DAHİL HİÇBİR AÇIK YA DA ZIMNİ GARANTİ VERİLMEZ. Üçüncü taraf servis uç noktaları haber verilmeksizin değişebileceğinden kesintisiz çalışma garanti edilmez.</p>
+        </section>
+        <section>
+          <h2>5. Güncellemeler</h2>
+          <p>Bu koşullar yeni sürümlerde güncellenebilir; yazılımı kullanmaya devam etmeniz güncel koşulları kabul ettiğiniz anlamına gelir.</p>
+        </section>
+      `;
+      const bodyEl = document.querySelector("[data-i18n='body']");
+      const bodyEn = bodyEl.innerHTML;
+      let lang = "en";
+      document.getElementById("langToggle").addEventListener("click", () => {
+        lang = lang === "en" ? "tr" : "en";
+        document.documentElement.lang = lang;
+        document.getElementById("langToggle").textContent = lang === "en" ? "TR" : "EN";
+        Object.entries(content[lang]).forEach(([k, v]) => {
+          const el = document.querySelector(`[data-i18n='${k}']`);
+          if (el) el.innerHTML = v;
+        });
+        bodyEl.innerHTML = lang === "tr" ? bodyTr : bodyEn;
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,136 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Legal Disclaimer — storytel-client</title>
+    <meta name="description" content="Independent project disclaimer and trademark notice for storytel-client." />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="hero-glow" aria-hidden="true"></div>
+
+    <header class="navbar">
+      <div class="container navbar-inner">
+        <a href="index.html" class="brand">
+          <img src="favicon.svg" alt="storytel-client" />
+          <span>storytel-client</span>
+        </a>
+        <nav class="nav-links">
+          <a href="index.html#download" data-i18n="nav.home">Home</a>
+          <a href="privacy.html" data-i18n="nav.privacy">Privacy Policy</a>
+          <a href="terms.html" data-i18n="nav.terms">Terms of Use</a>
+          <a href="disclaimer.html" class="nav-active" data-i18n="nav.disclaimer">Disclaimer</a>
+        </nav>
+        <div class="nav-actions">
+          <button id="langToggle" class="lang-btn" type="button">TR</button>
+          <a href="index.html#download" class="btn btn-primary btn-sm" data-i18n="nav.download">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="legal-page">
+      <div class="container legal-container">
+        <div class="section-kicker" data-i18n="kicker">Independent Project Notice</div>
+        <h1 class="legal-title" data-i18n="title">Legal Disclaimer</h1>
+        <p class="legal-meta" data-i18n="updated">Last updated: November 30, 2026</p>
+
+        <article class="legal-card" data-i18n="body">
+          <section>
+            <h2>1. No Affiliation With Storytel AB</h2>
+            <p><code>storytel-client</code> is an <strong>unofficial, independent, open-source project</strong> created by community contributors. It is <strong>not</strong> affiliated with, endorsed by, sponsored by, or officially connected to <strong>Storytel AB</strong> or any of its subsidiaries.</p>
+          </section>
+
+          <section>
+            <h2>2. Trademarks &amp; Intellectual Property</h2>
+            <p>The name "Storytel", related logos, book covers, audiobook recordings, and e-book contents are trademarks and copyrighted property of Storytel AB and the respective publishers and authors. <code>storytel-client</code> does not host, bundle, or distribute any copyrighted books or media files.</p>
+          </section>
+
+          <section>
+            <h2>3. Purpose of the Software</h2>
+            <p>This software acts solely as a local interface on your own computer that connects directly to your existing Storytel account using your own credentials, enabling desktop playback, reading, accessibility, and personal vocabulary study.</p>
+          </section>
+
+          <section>
+            <h2>4. Takedown &amp; Rights Holder Inquiries</h2>
+            <p>If you are a rights holder or representative of Storytel AB and have any concern regarding this project, please contact us via <a href="https://github.com/onursercanyilmaz/storytel-client/issues" target="_blank" rel="noopener noreferrer" class="link-accent">GitHub Issues</a> so we can address it promptly.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer>
+      <div class="container">
+        <div class="footer-links">
+          <a href="index.html">Home</a>
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Use</a>
+          <a href="disclaimer.html">Disclaimer</a>
+          <a href="https://github.com/onursercanyilmaz/storytel-client" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+        <p><strong>storytel-client</strong> · MIT License · Open Source</p>
+        <p>Unofficial client for personal use. Not affiliated with or endorsed by Storytel AB.</p>
+      </div>
+    </footer>
+
+    <script>
+      const content = {
+        en: {
+          "nav.home": "Home",
+          "nav.privacy": "Privacy Policy",
+          "nav.terms": "Terms of Use",
+          "nav.disclaimer": "Disclaimer",
+          "nav.download": "Download",
+          "kicker": "Independent Project Notice",
+          "title": "Legal Disclaimer",
+          "updated": "Last updated: November 30, 2026"
+        },
+        tr: {
+          "nav.home": "Ana Sayfa",
+          "nav.privacy": "Gizlilik Politikası",
+          "nav.terms": "Kullanım Koşulları",
+          "nav.disclaimer": "Yasal Uyarı",
+          "nav.download": "İndir",
+          "kicker": "Bağımsız Proje Bildirimi",
+          "title": "Yasal Uyarı (Disclaimer)",
+          "updated": "Son güncelleme: 30 Kasım 2026"
+        }
+      };
+      const bodyTr = `
+        <section>
+          <h2>1. Storytel AB ile Bağlantısı Yoktur</h2>
+          <p><code>storytel-client</code> <strong>resmi olmayan, bağımsız ve açık kaynaklı</strong> bir topluluk projesidir. <strong>Storytel AB</strong> veya bağlı kuruluşlarıyla hiçbir ortaklığı, sponsorluğu veya resmi bağlantısı yoktur.</p>
+        </section>
+        <section>
+          <h2>2. Ticari Markalar &amp; Fikri Mülkiyet</h2>
+          <p>"Storytel" adı, logoları, kitap kapakları, sesli kitap kayıtları ve e-kitap içerikleri Storytel AB ile ilgili yayınevi ve yazarların tescilli markası ve telif hakkı kapsamındadır. <code>storytel-client</code> hiçbir telifli kitap veya medya dosyası barındırmaz ya da dağıtmaz.</p>
+        </section>
+        <section>
+          <h2>3. Yazılımın Amacı</h2>
+          <p>Bu yazılım yalnızca kendi bilgisayarınızda çalışan yerel bir arayüzdür; mevcut Storytel hesabınıza kendi kimlik bilgilerinizle doğrudan bağlanarak masaüstünde okuma, dinleme ve kişisel kelime çalışması imkânı sunar.</p>
+        </section>
+        <section>
+          <h2>4. Hak Sahipleri İçin İletişim</h2>
+          <p>Storytel AB veya hak sahipleri adına herhangi bir bildirimde bulunmak isterseniz lütfen <a href="https://github.com/onursercanyilmaz/storytel-client/issues" target="_blank" rel="noopener noreferrer" class="link-accent">GitHub Issues</a> üzerinden iletişime geçin.</p>
+        </section>
+      `;
+      const bodyEl = document.querySelector("[data-i18n='body']");
+      const bodyEn = bodyEl.innerHTML;
+      let lang = "en";
+      document.getElementById("langToggle").addEventListener("click", () => {
+        lang = lang === "en" ? "tr" : "en";
+        document.documentElement.lang = lang;
+        document.getElementById("langToggle").textContent = lang === "en" ? "TR" : "EN";
+        Object.entries(content[lang]).forEach(([k, v]) => {
+          const el = document.querySelector(`[data-i18n='${k}']`);
+          if (el) el.innerHTML = v;
+        });
+        bodyEl.innerHTML = lang === "tr" ? bodyTr : bodyEn;
+      });
+    </script>
+  </body>
+</html>

@@ -1,0 +1,183 @@
+<!DOCTYPE html>
+<html lang="en">
+  <head>
+    <meta charset="UTF-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+    <title>Privacy Policy — storytel-client</title>
+    <meta name="description" content="Privacy Policy for storytel-client: local-first architecture, AES-256-GCM encryption, zero telemetry, and direct Storytel API communication." />
+    <link rel="icon" type="image/svg+xml" href="favicon.svg" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+    <link href="https://fonts.googleapis.com/css2?family=Lora:wght@600;700&family=Plus+Jakarta+Sans:wght@400;500;600;700;800&display=swap" rel="stylesheet" />
+    <link rel="stylesheet" href="style.css" />
+  </head>
+  <body>
+    <div class="hero-glow" aria-hidden="true"></div>
+
+    <header class="navbar">
+      <div class="container navbar-inner">
+        <a href="index.html" class="brand">
+          <img src="favicon.svg" alt="storytel-client" />
+          <span>storytel-client</span>
+        </a>
+        <nav class="nav-links">
+          <a href="index.html#download" data-i18n="nav.home">Home</a>
+          <a href="privacy.html" class="nav-active" data-i18n="nav.privacy">Privacy Policy</a>
+          <a href="terms.html" data-i18n="nav.terms">Terms of Use</a>
+          <a href="disclaimer.html" data-i18n="nav.disclaimer">Disclaimer</a>
+        </nav>
+        <div class="nav-actions">
+          <button id="langToggle" class="lang-btn" type="button">TR</button>
+          <a href="index.html#download" class="btn btn-primary btn-sm" data-i18n="nav.download">Download</a>
+        </div>
+      </div>
+    </header>
+
+    <main class="legal-page">
+      <div class="container legal-container">
+        <div class="section-kicker" data-i18n="kicker">Legal &amp; Privacy</div>
+        <h1 class="legal-title" data-i18n="title">Privacy Policy</h1>
+        <p class="legal-meta" data-i18n="updated">Last updated: November 30, 2026 · Applies to storytel-client Desktop, Web/PWA, and npm CLI</p>
+
+        <article class="legal-card" data-i18n="body">
+          <section>
+            <h2>1. Local-First Architecture &amp; Zero Telemetry</h2>
+            <p><code>storytel-client</code> is an open-source, security-first local client that runs exclusively on your own device (bound to <code>127.0.0.1</code>). The developer of <code>storytel-client</code> does <strong>not</strong> operate any central backend server, analytics service, crash reporter, ad network, or tracking telemetry.</p>
+          </section>
+
+          <section>
+            <h2>2. Credentials &amp; Session Storage</h2>
+            <ul>
+              <li><strong>No Password Persistence:</strong> Your Storytel password is never written to disk, cookies, or logs. With Google SSO, you authenticate directly in your own browser against Google and Storytel.</li>
+              <li><strong>Encrypted Local Session:</strong> Active session tokens are encrypted at rest on your machine using <strong>AES-256-GCM</strong> with a machine-local 256-bit key stored in your data directory (<code>~/.storytel-client</code> or Electron <code>userData</code>).</li>
+              <li><strong>HttpOnly Cookies:</strong> Browser session cookies use <code>HttpOnly</code> and <code>SameSite=Lax</code> flags and never expose raw tokens to client-side <code>localStorage</code>.</li>
+            </ul>
+          </section>
+
+          <section>
+            <h2>3. Locally Stored User Data</h2>
+            <p>All application data remains strictly on your local filesystem and is never transmitted to the developer:</p>
+            <ul>
+              <li>Offline downloaded audiobooks (<code>.mp3</code>) and exported e-books (<code>.epub</code>, <code>.pdf</code>).</li>
+              <li>Custom collections, favorites, reading highlights, per-book notes, playback positions, listening statistics, and vocabulary flashcards.</li>
+              <li>Local profile metadata (including optional hashed parental PINs).</li>
+            </ul>
+          </section>
+
+          <section>
+            <h2>4. External Services Contacted Directly From Your Device</h2>
+            <p>Only the following direct connections are initiated from your machine when you use the corresponding features:</p>
+            <ul>
+              <li><strong>Storytel APIs &amp; CDN (<code>api.storytel.net</code>, <code>www.storytel.com</code>):</strong> Required to authenticate your account, load your bookshelf, stream audiobooks, and download your licensed e-books.</li>
+              <li><strong>Google Authentication (when using Google SSO):</strong> Handled directly in your local Chrome/Edge browser window.</li>
+              <li><strong>Optional Translation &amp; Dictionary Lookups:</strong> Only when you explicitly select text and click <em>Translate / Lookup</em>, the selected text is sent to public translation/dictionary endpoints (Google Translate GTX, MyMemory, Free Dictionary API) to display definitions and translations.</li>
+              <li><strong>Update Checks (GitHub Releases &amp; npm Registry):</strong> Periodically checks public release metadata on <code>github.com</code> and <code>registry.npmjs.org</code> to notify you of new versions. No personal identifiers are sent.</li>
+            </ul>
+          </section>
+
+          <section>
+            <h2>5. Data Deletion &amp; Control</h2>
+            <p>You have complete control over your data at all times. Logging out deletes your encrypted session file, and deleting your local data folder (<code>~/.storytel-client</code> or Electron <code>userData/storytel-data</code>) permanently removes all local app data.</p>
+          </section>
+
+          <section>
+            <h2>6. Contact</h2>
+            <p>For privacy questions or security reports, please open an issue on <a href="https://github.com/onursercanyilmaz/storytel-client/issues" target="_blank" rel="noopener noreferrer" class="link-accent">GitHub Issues</a>.</p>
+          </section>
+        </article>
+      </div>
+    </main>
+
+    <footer>
+      <div class="container">
+        <div class="footer-links">
+          <a href="index.html">Home</a>
+          <a href="privacy.html">Privacy Policy</a>
+          <a href="terms.html">Terms of Use</a>
+          <a href="disclaimer.html">Disclaimer</a>
+          <a href="https://github.com/onursercanyilmaz/storytel-client" target="_blank" rel="noopener noreferrer">GitHub</a>
+        </div>
+        <p><strong>storytel-client</strong> · MIT License · Open Source</p>
+        <p>Unofficial client for personal use. Not affiliated with or endorsed by Storytel AB.</p>
+      </div>
+    </footer>
+
+    <script>
+      const content = {
+        en: {
+          "nav.home": "Home",
+          "nav.privacy": "Privacy Policy",
+          "nav.terms": "Terms of Use",
+          "nav.disclaimer": "Disclaimer",
+          "nav.download": "Download",
+          "kicker": "Legal & Privacy",
+          "title": "Privacy Policy",
+          "updated": "Last updated: November 30, 2026 · Applies to storytel-client Desktop, Web/PWA, and npm CLI"
+        },
+        tr: {
+          "nav.home": "Ana Sayfa",
+          "nav.privacy": "Gizlilik Politikası",
+          "nav.terms": "Kullanım Koşulları",
+          "nav.disclaimer": "Yasal Uyarı",
+          "nav.download": "İndir",
+          "kicker": "Yasal & Gizlilik",
+          "title": "Gizlilik Politikası",
+          "updated": "Son güncelleme: 30 Kasım 2026 · storytel-client Masaüstü, Web/PWA ve npm CLI sürümleri için geçerlidir"
+        }
+      };
+      const bodyTr = `
+        <section>
+          <h2>1. Yerel Öncelikli Mimari &amp; Sıfır Telemetri</h2>
+          <p><code>storytel-client</code> yalnızca kendi cihazınızda (<code>127.0.0.1</code> üzerinde) çalışan açık kaynaklı bir istemcidir. Geliştirici tarafından işletilen hiçbir merkezi sunucu, analitik, hata izleme, reklam veya telemetri servisi bulunmaz.</p>
+        </section>
+        <section>
+          <h2>2. Kimlik Bilgileri &amp; Oturum Güvenliği</h2>
+          <ul>
+            <li><strong>Şifre Kaydedilmez:</strong> Storytel şifreniz asla diske, çerezlere veya loglara yazılmaz. Google SSO girişinde doğrulama doğrudan kendi tarayıcınızda Google ve Storytel üzerinden gerçekleşir.</li>
+            <li><strong>Şifreli Yerel Oturum:</strong> Oturum anahtarları bilgisayarınızda üretilen 256-bit yerel anahtar ile <strong>AES-256-GCM</strong> kullanılarak şifrelenir (<code>~/.storytel-client</code> veya Electron <code>userData</code>).</li>
+            <li><strong>HttpOnly Çerezler:</strong> Tarayıcı oturum çerezleri <code>HttpOnly</code> ve <code>SameSite=Lax</code> bayraklarıyla korunur; ham token'lar <code>localStorage</code>'a yazılmaz.</li>
+          </ul>
+        </section>
+        <section>
+          <h2>3. Cihazınızda Saklanan Yerel Veriler</h2>
+          <p>Tüm uygulama verileri yalnızca kendi diskinizde tutulur ve geliştiriciye asla gönderilmez:</p>
+          <ul>
+            <li>Çevrimdışı indirilen sesli kitaplar (<code>.mp3</code>) ve dışa aktarılan e-kitaplar (<code>.epub</code>, <code>.pdf</code>).</li>
+            <li>Özel gruplar, beğeniler, metin vurguları, kitap notları, dinleme ilerlemeleri, istatistikler ve kelime defteri kartları.</li>
+            <li>Yerel profil ayarları (isteğe bağlı hash'lenmiş ebeveyn PIN'i dahil).</li>
+          </ul>
+        </section>
+        <section>
+          <h2>4. Doğrudan Cihazınızdan Bağlanılan Dış Servisler</h2>
+          <ul>
+            <li><strong>Storytel API &amp; CDN (<code>api.storytel.net</code>, <code>www.storytel.com</code>):</strong> Hesap doğrulaması, kitaplık yükleme, ses akışı ve lisanslı kitap indirme işlemleri için doğrudan bağlanır.</li>
+            <li><strong>Google Kimlik Doğrulama (Google SSO):</strong> Doğrudan yerel Chrome/Edge pencerenizde işlenir.</li>
+            <li><strong>İsteğe Bağlı Çeviri &amp; Sözlük:</strong> Yalnızca siz bir metni seçip <em>Çevir</em> dediğinizde seçili metin herkese açık çeviri/sözlük uç noktalarına (Google Translate GTX, MyMemory, Free Dictionary API) gönderilir.</li>
+            <li><strong>Güncelleme Kontrolleri:</strong> Yeni sürüm kontrolü için yalnızca herkese açık <code>github.com</code> ve <code>registry.npmjs.org</code> sürüm meta verileri sorgulanır; kişisel veri gönderilmez.</li>
+          </ul>
+        </section>
+        <section>
+          <h2>5. Veri Silme &amp; Kontrol</h2>
+          <p>Çıkış yaptığınızda şifreli oturum dosyası silinir. Yerel veri klasörünü (<code>~/.storytel-client</code> veya Electron <code>userData/storytel-data</code>) sildiğinizde tüm yerel veriler kalıcı olarak kaldırılır.</p>
+        </section>
+        <section>
+          <h2>6. İletişim</h2>
+          <p>Gizlilik veya güvenlik bildirimleri için <a href="https://github.com/onursercanyilmaz/storytel-client/issues" target="_blank" rel="noopener noreferrer" class="link-accent">GitHub Issues</a> üzerinden iletişime geçebilirsiniz.</p>
+        </section>
+      `;
+      const bodyEl = document.querySelector("[data-i18n='body']");
+      const bodyEn = bodyEl.innerHTML;
+      let lang = "en";
+      document.getElementById("langToggle").addEventListener("click", () => {
+        lang = lang === "en" ? "tr" : "en";
+        document.documentElement.lang = lang;
+        document.getElementById("langToggle").textContent = lang === "en" ? "TR" : "EN";
+        Object.entries(content[lang]).forEach(([k, v]) => {
+          const el = document.querySelector(`[data-i18n='${k}']`);
+          if (el) el.innerHTML = v;
+        });
+        bodyEl.innerHTML = lang === "tr" ? bodyTr : bodyEn;
+      });
+    </script>
+  </body>
+</html>
