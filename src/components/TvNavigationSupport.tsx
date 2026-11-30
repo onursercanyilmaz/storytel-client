@@ -5,6 +5,7 @@ import { useEffect } from "react";
 export interface StorytelAndroidTvBridge {
   isAndroidTv?: boolean;
   startSsoLogin?: () => void;
+  toggleMouseMode?: () => void;
   sendPlayerState?: (isPlaying: boolean, title: string) => void;
   onBackHandled?: (handled: boolean) => void;
 }

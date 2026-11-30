@@ -27,6 +27,7 @@ class SsoLoginActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var statusView: TextView
+    private var mouseController: TvMouseController? = null
     private val handler = Handler(Looper.getMainLooper())
     private val captureLock = Any()
     @Volatile
@@ -180,7 +181,13 @@ class SsoLoginActivity : AppCompatActivity() {
             }
         }
 
+        val controller = TvMouseController(this, webView) { ev ->
+            super.dispatchKeyEvent(ev)
+        }
+        mouseController = controller
+
         webContainer.addView(webView)
+        webContainer.addView(controller.overlayView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
         root.addView(topBar)
         root.addView(webContainer)
         setContentView(root)
@@ -290,6 +297,13 @@ class SsoLoginActivity : AppCompatActivity() {
         }
     }
 
+    override fun dispatchKeyEvent(event: KeyEvent): Boolean {
+        if (mouseController?.dispatchKeyEvent(event) == true) {
+            return true
+        }
+        return super.dispatchKeyEvent(event)
+    }
+
     override fun onKeyDown(keyCode: Int, event: KeyEvent?): Boolean {
         if (keyCode == KeyEvent.KEYCODE_BACK && webView.canGoBack()) {
             webView.goBack()
@@ -299,6 +313,7 @@ class SsoLoginActivity : AppCompatActivity() {
     }
 
     override fun onDestroy() {
+        mouseController?.destroy()
         handler.removeCallbacksAndMessages(null)
         if (!captured && AppRuntime.apiServer?.ssoState == "waiting_login") {
             AppRuntime.apiServer?.ssoState = "cancelled"

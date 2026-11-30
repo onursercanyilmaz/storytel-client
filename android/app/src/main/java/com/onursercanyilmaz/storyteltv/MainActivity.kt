@@ -10,6 +10,7 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.view.KeyEvent
+import android.view.ViewGroup
 import android.view.WindowManager
 import android.webkit.JavascriptInterface
 import android.webkit.ValueCallback
@@ -18,6 +19,7 @@ import android.webkit.WebResourceRequest
 import android.webkit.WebSettings
 import android.webkit.WebView
 import android.webkit.WebViewClient
+import android.widget.FrameLayout
 import android.widget.Toast
 import androidx.activity.OnBackPressedCallback
 import androidx.activity.result.contract.ActivityResultContracts
@@ -33,6 +35,7 @@ class MainActivity : AppCompatActivity() {
 
     private lateinit var webView: WebView
     private lateinit var mediaSession: MediaSession
+    private var mouseController: TvMouseController? = null
     private val uiHandler = Handler(Looper.getMainLooper())
     private var fileUploadCallback: ValueCallback<Array<Uri>>? = null
     private var lastBackExitPromptMs = 0L
@@ -65,6 +68,13 @@ class MainActivity : AppCompatActivity() {
             }
             uiHandler.post {
                 startActivity(Intent(this@MainActivity, SsoLoginActivity::class.java))
+            }
+        }
+
+        @JavascriptInterface
+        fun toggleMouseMode() {
+            uiHandler.post {
+                mouseController?.toggle()
             }
         }
 
@@ -196,6 +206,7 @@ class MainActivity : AppCompatActivity() {
                         window.storytelAndroidTv = {
                           isAndroidTv: true,
                           startSsoLogin: () => window._storytelNativeTv.startSsoLogin(),
+                          toggleMouseMode: () => window._storytelNativeTv.toggleMouseMode(),
                           sendPlayerState: (p, t) => window._storytelNativeTv.sendPlayerState(Boolean(p), String(t || '')),
                           onBackHandled: (h) => window._storytelNativeTv.onBackHandled(Boolean(h))
                         };
@@ -208,10 +219,21 @@ class MainActivity : AppCompatActivity() {
             }
         }
 
-        setContentView(webView)
+        val controller = TvMouseController(this, webView) { ev ->
+            super.dispatchKeyEvent(ev)
+        }
+        mouseController = controller
+
+        val rootContainer = FrameLayout(this).apply {
+            layoutParams = ViewGroup.LayoutParams(ViewGroup.LayoutParams.MATCH_PARENT, ViewGroup.LayoutParams.MATCH_PARENT)
+            addView(webView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+            addView(controller.overlayView, FrameLayout.LayoutParams(FrameLayout.LayoutParams.MATCH_PARENT, FrameLayout.LayoutParams.MATCH_PARENT))
+        }
+        setContentView(rootContainer)
 
         onBackPressedDispatcher.addCallback(this, object : OnBackPressedCallback(true) {
             override fun handleOnBackPressed() {
+                if (mouseController?.handleBackIfActive() == true) return
                 webView.evaluateJavascript("window.dispatchEvent(new CustomEvent('storytel-tv-back'));", null)
             }
         })
@@ -268,10 +290,14 @@ class MainActivity : AppCompatActivity() {
                 }
             }
         }
+        if (mouseController?.dispatchKeyEvent(event) == true) {
+            return true
+        }
         return super.dispatchKeyEvent(event)
     }
 
     override fun onDestroy() {
+        mouseController?.destroy()
         mediaSession.release()
         super.onDestroy()
     }

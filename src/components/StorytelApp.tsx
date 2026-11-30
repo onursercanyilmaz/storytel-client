@@ -16,6 +16,7 @@ import {
   Loader2,
   LogOut,
   Moon,
+  MousePointer2,
   Play,
   Plus,
   RefreshCw,
@@ -70,6 +71,11 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
   const { lang, theme, toggleLang, toggleTheme, t } = usePreferences();
 
   const [nav, setNav] = useState<ActiveNav>({ type: "library" });
+  const [isAndroidTv, setIsAndroidTv] = useState(false);
+
+  useEffect(() => {
+    setIsAndroidTv(Boolean(window.storytelAndroidTv?.isAndroidTv));
+  }, []);
 
   const [books, setBooks] = useState<BookshelfBook[]>([]);
   const [collections, setCollections] = useState<CustomCollection[]>([]);
@@ -588,6 +594,17 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
                 <Moon className="w-4 h-4" />
               )}
             </button>
+
+            {isAndroidTv && (
+              <button
+                type="button"
+                onClick={() => window.storytelAndroidTv?.toggleMouseMode?.()}
+                className="p-2 rounded-full st-bg border st-border st-muted hover:text-[#FF5500] hover:border-[#FF5500] transition cursor-pointer"
+                title={lang === "en" ? "Mouse Mode (Double-click OK)" : "Fare Modu (Çift OK veya Basılı Tut)"}
+              >
+                <MousePointer2 className="w-4 h-4 text-[#FF5500]" />
+              </button>
+            )}
 
             <ProfileDropdown email={email} onLogout={handleLogout} />
           </div>
