@@ -58,6 +58,11 @@ class MainActivity : AppCompatActivity() {
 
         @JavascriptInterface
         fun startSsoLogin() {
+            AppRuntime.apiServer?.let { srv ->
+                srv.ssoState = "waiting_login"
+                srv.ssoMessage = "Google / Storytel giriş penceresi açılıyor..."
+                srv.ssoError = ""
+            }
             uiHandler.post {
                 startActivity(Intent(this@MainActivity, SsoLoginActivity::class.java))
             }
