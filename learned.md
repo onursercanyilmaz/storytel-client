@@ -1,6 +1,6 @@
-# Learned Playbook — Full-Stack Web + CLI (`npx`) + Electron Desktop + CI/CD Rehberi
+# Learned Playbook — Full-Stack Web + CLI (`npx`) + Electron Desktop + Android TV + CI/CD Rehberi
 
-Bu doküman, `storytel-client` geliştirilirken ve yayınlanırken baştan sona öğrenilen mimari kararları, karşılaşılan gerçek hataları (bug/pitfall) ve çalışan çözümleri bir sonraki projelerde doğrudan başucu rehberi olarak kullanmak üzere özetler.
+Bu doküman, `storytel-client` geliştirilirken, Android TV APK'sı çıkarılırken ve yayınlanırken baştan sona öğrenilen mimari kararları, gerçek TV donanımında karşılaşılan hataları (bug/pitfall) ve çalışan çözümleri bir sonraki projelerde doğrudan başucu rehberi olarak kullanmak üzere özetler.
 
 ---
 
@@ -258,3 +258,72 @@ Statik bir tanıtım sayfası için ayrı branch (`gh-pages`) tutmaya gerek yokt
 - [ ] `.github/workflows/release.yml` → `CSC_KEYCHAIN` + `DeveloperIDG2CA.cer` kurulumu ve `workflow_dispatch` desteği
 - [ ] `README` & Release gövdesi → Windows SmartScreen bilgilendirme notu
 - [ ] `.github/workflows/deploy-pages.yml` → `docs/` klasöründen otomatik GitHub Pages yayını
+- [ ] `android/app/build.gradle.kts` → `_next/` asset'lerinin silinmemesi için `ignoreAssetsPattern` ayarı
+- [ ] `AndroidManifest.xml` → `android:largeHeap="true"`, `leanback` (`required="false"`), `touchscreen` (`required="false"`)
+- [ ] `TvNavigationSupport` + `TvMouseController` → Tüm kartlarda odak (`button`/`tabIndex`), TV'de ok-tuşu çakışma koruması, çift OK Fare Modu
+
+---
+
+## 10. Android TV APK Dönüşümü (Next.js Static Export + Kotlin Local Server + WebView)
+
+Aynı Next.js/React uygulamasını UI'ı sıfırdan yazmadan tam bağımsız Android TV APK'sına dönüştürürken uygulanan mimari ve gerçek cihaz (`Arcelik_2K_Google_TV`, `Android 14 Emulator`) testlerinde yakalanan kritik dersler:
+
+### 10.1 Mimari: Next.js Static Export + Native Kotlin Local HTTP Server
+APK içine Node.js gömmek (~60-100 MB şişkinlik) yerine:
+1. **Build Köprüsü (`scripts/build-android-tv.js`):** Next.js `output: "export"` statik çıktıda `src/app/api` klasörünü desteklemez. Build script'i build öncesinde `src/app/api` klasörünü geçici olarak proje dışına taşır, `NEXT_OUTPUT=export npx next build` çalıştırır, çıktıyı `android/app/src/main/assets/web/` altına kopyalar ve `finally` bloğunda `src/app/api`'yi mutlaka geri koyar.
+2. **Yerel Köprü Sunucu (`LocalApiServer.kt`):** APK açılışında `127.0.0.1:38421` (meşgulse `ServerSocket(0)`) üzerinde hafif bir HTTP sunucusu ayağa kalkar; hem `assets/web` dosyalarını servis eder hem de uygulamanın beklediği tüm `/api/*` uçlarını (`LocalStore.kt` AES-256-GCM + Android Keystore ile) native Kotlin'de karşılar.
+3. **Sıfır React Çatallanması:** React bileşenleri masaüstü/web ile birebir aynı `/api/...` fetch sözleşmesini kullanır.
+
+### 10.2 `aapt2` Asset Tuzağı (`_next/` Klasörü APK'ya Girmez!)
+Android Gradle paketleyicisi `aapt2`, varsayılan olarak `_` (alt tire) ile başlayan klasör ve dosyaları (`_next/`) APK'dan gizlice dışlar! Sonuçta `index.html` yüklenir ama tüm JS/CSS chunk'ları `404` alıp siyah ekran oluşur.
+- **Çözüm:** `android/app/build.gradle.kts` içine `!*.*` (gizli/alt-tire kuralı) hariç tutacak şekilde `ignoreAssetsPattern` ekle:
+  ```kotlin
+  androidResources {
+      ignoreAssetsPattern = "!.svn:!.git:!.ds_store:!*.scc:!CVS:!thumbs.db:!picasa.ini:!*.orig:!~*"
+  }
+  ```
+- Ayrıca static server'da uzantılı dosya veya `_next/` istekleri bulunamazsa `index.html`'e fallback yapma; sıkı `404` dön ki eksik asset hemen fark edilsin.
+
+### 10.3 Next.js Static Export & SSR Hydration Tuzakları
+`window.storytelAndroidTv` köprüsü Android WebView'da `onPageFinished` ile sonradan enjekte edildiği için render sırasında doğrudan `Boolean(window.storytelAndroidTv?.isAndroidTv)` okumak hydration uyuşmazlığına (veya ilk karede kayıp UI'a) yol açabilir.
+- **Çözüm:**
+  - `const [isAndroidTv, setIsAndroidTv] = useState(false);` başlatıp `useEffect` içinde güncelle.
+  - TV'de gizlenecek küçük UI elemanlarında (ör. PiP butonu) hydration riski olmadan `.tv-mode [data-hide-on-tv="true"] { display: none !important; }` CSS kuralını kullan.
+
+### 10.4 WebView OAuth / SSO Çerez & `evaluateJavascript` Tuzakları
+Masaüstü Playwright SSO akışını Android WebView (`SsoLoginActivity.kt`) içine taşırken 3 kritik fark çıktı:
+1. **`evaluateJavascript` JS `Promise` Beklemez:** `(async () => { ... })()` doğrudan çağrılırsa callback'e `{}` döner! Çözüm: `webView.addJavascriptInterface(SsoCaptureBridge(), "__bridge")` bağlayıp `async` fonksiyonun sonunda `window.__bridge.onCapture(JSON.stringify(...))` çağır.
+2. **Çerez Adı ve Subdomain:** `storytel_session` (alt tireli!) ve `storytel.session` ihtimallerini `www.storytel.com`, `storytel.com`, `api.storytel.com` üzerinde `CookieManager.flush()` sonrası kontrol et. Firebase API anahtarını yalnızca `value.apiKey` değil `entry.fbase_key` (`firebase:authUser:<apiKey>:[DEFAULT]`) ve `localStorage` fallback'inden de oku; kullanıcı başka subdomain'de kaldıysa `www.storytel.com`'a yönlendirip IndexedDB'yi oku.
+3. **Senkron Durum Başlatma:** Native `startSsoLogin()` çağrıldığı anda React polling ilk `800ms` içinde `"idle"` okuyup iptal etmesin diye `apiServer.ssoState = "waiting_login"` değerini `uiHandler.post` öncesinde senkron set et.
+
+### 10.5 TV QR Kod & Yerel Wi-Fi Oturum Aktarımı (Güvenli Tasarım)
+Kumandayla giriş veya WebView Google engeli senaryoları için:
+- **Ana Sunucuyu Dışa Açma:** Ana `LocalApiServer` daima `127.0.0.1`'de kalsın. Yalnızca kullanıcı "QR ile Giriş" başlattığında geçici bir `ServerSocket(0, 20, InetAddress.getByName("0.0.0.0"))` aç, CSPRNG token (`?t=...`, `MessageDigest.isEqual`) + 10 dakika TTL koy, işlem bitince/iptalde soketi hemen kapat.
+- **Harici Bağımlılıksız QR:** Küçük saf Kotlin `QrCode.kt` (Version 1–6 Byte-mode SVG) üretip React tarafında `<img src={"data:image/svg+xml;utf8," + encodeURIComponent(qrSvg)} />` ile bas (`dangerouslySetInnerHTML` kullanma).
+- **SSRF Koruması:** PC/Web uygulamasından TV'ye oturum gönderen backend endpoint'i (`/api/auth/tv-pair/push`) yalnızca `http:` protokolüne ve özel yerel IPv4 aralıklarına (`127.0.0.1`, `10.*`, `192.168.*`, `172.16-31.*`) izin vermelidir.
+
+### 10.6 TV Kumanda (D-Pad) & Sanal Fare Modu (`TvMouseController`)
+1. **`<div onClick>` Odak Ölü Noktasıdır:** TV D-Pad yalnızca `<button>`, `<a>`, `<input>`, `<select>` veya `tabIndex={0}` elemanlara geçer. Tüm profil/kitap/kelime kartlarını `<button type="button">` yap; içinde ikinci bir buton varsa iç içe `<button>` koymak yerine dış karta `role="button" tabIndex={0}` + `Enter/Space` `onKeyDown` ver. Modal açıldığında ana karta `autoFocus` koy.
+2. **Klavye Kısayolu Çakışması:** Masaüstü medya kısayolları (`ArrowLeft`/`ArrowRight` ile `±15sn` sarma) TV'de kumanda yön tuşlarına her basışta sesi ileri/geri sarar! Masaüstü klavye dinleyicisini `if (isTv || e.defaultPrevented) return;` ile devreden çıkar; TV kumandadaki fiziksel medya tuşlarını (`KEYCODE_MEDIA_*`) native `MediaSession` + `dispatchKeyEvent` ile ayrı yönet.
+3. **Katmanlı Geri Tuşu (`KEYCODE_BACK`):** İç içe modal/panel/okuyucu açıkken en üstteki katmanı kapatmak için `document.querySelector('[data-tv-close="true"]')` (ilkini alır!) yerine `Array.from(document.querySelectorAll('[data-tv-close="true"]')).filter(isVisible).pop()` (son/en üst görünür olanı) kullan.
+4. **Sanal Fare Modu (`TvMouseController.kt`):** Web sitelerinde veya odaklanamayan UI öğelerinde özgür gezinme için:
+   - Tek OK tıklamasını `230ms` bekletip çift OK geldiğinde tek tıklamayı iptal ederek (`pendingSingleOkRunnable`) kazara tıklama olmadan Fare Modu'nu aç/kapat (ayrıca `460ms` basılı OK ve `Menu` tuşu da anında açar; `BACK` önce Fare Modu'nu kapatır).
+   - `16ms` (60fps) ivmeli imleç hareketi + tek OK'ta `MotionEvent.ACTION_DOWN/UP` + ekran üst/alt kenarında ve Channel/Page tuşlarında `ACTION_SCROLL` (`AXIS_VSCROLL`) gönder; üst bilgilendirme rozetini 3 saniye sonra gizle ki arama kutusunu kapatmasın.
+
+### 10.7 Gerçek TV Donanımı: `128 MB` Heap, Regex & `720p` Viewport Tuzakları
+1. **EPUB/MP3 İndirmede `OutOfMemoryError` (`128 MB` TV Heap Sınırı):**
+   - Büyük dosyaları `ByteArrayOutputStream.readBytes()` ile RAM'de büyütmek `16-32 MB` ardışık blok ararken uygulamayı çökertir!
+   - **Çözüm:** `downloadToFile()` ile `16 KB` tampon kullanarak doğrudan diske stream et, `ZipFile(file)` üzerinden **yalnızca `.opf`/`.xml`/`.html`/`.xhtml` dosyalarını** oku (gömülü resim/fontları hiç açma), ayrıştırılmış sonucu `cacheDir` altında disk JSON önbelleğine yaz ve `AndroidManifest.xml`'de `android:largeHeap="true"` tanımla.
+2. **HTML Regex Backtracking Kilitlenmesi:**
+   - `<tag ((?:\s+(?:"..."|[^>"'])*)*)>` gibi iç içe niceleyicili regex'ler gerçek EPUB'larda üstel geri izleme (*catastrophic backtracking*) yapıp TV işlemcisini dakikalarca kilitler. Tüm regex'leri `object` düzeyinde bir kez derle ve `((?:"[^"]*"|'[^']*'|[^<>"']+)*+)` gibi **possessive (`*+`) / lineer** desenler kullan (`>3 dk` kilitlenme → `~4.7 sn` ilk açılış, disk önbelleğinden `0.17 sn`).
+3. **`720p` TV Viewport (`1280×720` / ~`960px` CSS px) ve `tv-mode` Ölçeklemesi:**
+   - `html.tv-mode { font-size: 18px }` ile Tailwind'in `lg:` (`1024px+` / `64rem`) kırılma noktası birçok `720p` TV'de tetiklenmez; yan yana split-screen panelleri (`ReadAndListenView`) `md:grid-cols-12` yap.
+   - Oynatıcı alt barında `w-1/3` sabit genişlik kullanmak sağdaki ~8 ikonu merkezdeki oynat butonunun üstüne bindirir → sol bilgi alanına `flex-1 min-w-0`, orta ve sağ kontrollere `shrink-0` ver.
+   - Tam ekran modal/oynatıcılara `overflow-y-auto` ekle, masaüstü kısayol rozetlerini (`Ctrl K`) TV'de gizle.
+4. **Ses–Kitap Senkronizasyonu (`ReadAndListenView`):**
+   - Kitap başındaki `Künye/İçindekiler` ve sonundaki `Notlar/Kısaltmalar/Kaynakça/Dizin` bölümlerini senkron toplamından çıkar (aksi halde oranı %10–25 ileri atıp seslendirilen metni ekranın üstünde bırakır).
+   - `scrollHeight * ratio` yerine render edilmiş DOM `<p>` bloklarının karakter toplamıyla hedef paragrafı bul, `clientHeight * 0.35` pay bırakarak ortala, smooth-scroll çakışmasını önlemek için `>= 1600ms` throttle + `75px` eşik uygula, kullanıcı manuel kaydırdığında `autoSync`'i otomatik duraklat ve kalibrasyon (`-30s` / `Buraya Eşitle` / `+30s`) sun.
+
+### 10.8 Gerçek TV & Emülatörde ADB Test İpuçları
+- **Canlı Kurulum & API Ölçümü:** TV'de Geliştirici Seçenekleri + Ağ Hata Ayıklama açıkken `adb connect <TV_IP>:5555` ile doğrudan yükle; `adb forward tcp:38422 tcp:38421` ile TV'deki yerel API uçlarını (`curl`, `time`) doğrudan Mac'ten test et.
+- **TV `screencap` Bozuk PNG Başlığı:** Bazı MediaTek/Realtek TV'lerde `adb exec-out screencap -p` PNG başına metin uyarı satırı basıp görüntüyü bozar. Her zaman `adb shell screencap -p /sdcard/shot.png && adb pull /sdcard/shot.png && adb shell rm /sdcard/shot.png` kullan.
