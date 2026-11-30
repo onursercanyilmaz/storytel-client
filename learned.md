@@ -196,7 +196,8 @@ security: SecKeychainUnlock: The user name or passphrase you entered is not corr
 - `APPLE_APP_SPECIFIC_PASSWORD`: `account.apple.com` → *Giriş Yapma ve Güvenlik → Uygulamaya Özgü Parolalar* bölümünden üretilen parola
 
 ### 5.7. Hem Apple Silicon (`arm64`) Hem Intel (`x64`) Desteği
-`macos-latest` runner varsayılan olarak sadece `arm64` üretir. Intel Mac kullanıcılarının uygulamayı açabilmesi için `package.json` içinde `arch: ["arm64", "x64"]` açıkça belirtilmelidir (`x64` paketi `dist-electron/mac/`, `arm64` paketi `dist-electron/mac-arm64/` altına çıkar).
+`macos-latest` runner varsayılan olarak sadece kendi mimarisini (`arm64`) üretir; `package.json` içinde `arch: ["arm64", "x64"]` yazsa bile CLI komutuna `--arm64 --x64` eklenmezse `electron-builder` yalnızca `arm64` çıkarır (`--mac dmg zip --arm64 --x64` verilmelidir; `x64` paketi `dist-electron/mac/`, `arm64` paketi `dist-electron/mac-arm64/` altına çıkar).
+Ayrıca `DEBUG=electron-notarize:notarytool` eklendiğinde (parolalar otomatik maskelenir) Apple Notarization ilerlemesi canlı takip edilebilir. İlk sertifikayla yapılan ilk Apple Notarization talebi 30–45+ dakika sürebilir; sonrakiler hızlanır.
 
 ---
 

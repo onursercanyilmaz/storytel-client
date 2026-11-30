@@ -87,7 +87,7 @@ jobs:
             export CSC_KEYCHAIN="$KEYCHAIN_PATH"
           fi
 
-          npx electron-builder --mac dmg zip --publish never
+          DEBUG=electron-notarize:notarytool npx electron-builder --mac dmg zip --arm64 --x64 --publish never
           test -d "dist-electron/mac-arm64/Storytel Client.app/Contents/Resources/standalone/node_modules/next"
           test -d "dist-electron/mac/Storytel Client.app/Contents/Resources/standalone/node_modules/next" || test -d "dist-electron/mac-x64/Storytel Client.app/Contents/Resources/standalone/node_modules/next"
 
