@@ -3,6 +3,7 @@ const fs = require("fs");
 const os = require("os");
 const path = require("path");
 const http = require("http");
+const https = require("https");
 const { spawn } = require("child_process");
 
 const args = process.argv.slice(2);
@@ -56,6 +57,8 @@ const url = `http://127.0.0.1:${port}`;
 console.log(`> storytel-client starting on ${url}`);
 console.log(`> Data directory: ${dataDir}`);
 
+checkNpmUpdate();
+
 require(standaloneServer);
 
 if (shouldOpen) {
@@ -94,4 +97,38 @@ function openBrowser(targetUrl) {
   } catch {
     // ignore browser launch errors
   }
+}
+
+function checkNpmUpdate() {
+  try {
+    const pkg = JSON.parse(fs.readFileSync(path.join(pkgRoot, "package.json"), "utf8"));
+    const current = pkg.version || "1.0.0";
+    const req = https.get(
+      "https://registry.npmjs.org/storytel-client/latest",
+      { timeout: 2500 },
+      (res) => {
+        if (res.statusCode !== 200) return;
+        let raw = "";
+        res.on("data", (c) => (raw += c));
+        res.on("end", () => {
+          try {
+            const latest = JSON.parse(raw)?.version;
+            if (!latest || latest === "0.0.0-stage") return;
+            const a = latest.split(".").map((n) => parseInt(n, 10) || 0);
+            const b = current.split(".").map((n) => parseInt(n, 10) || 0);
+            const newer =
+              a[0] > b[0] ||
+              (a[0] === b[0] && a[1] > b[1]) ||
+              (a[0] === b[0] && a[1] === b[1] && a[2] > b[2]);
+            if (newer) {
+              console.log(
+                `\n> Update available: ${current} -> ${latest} | Run: npm i -g storytel-client@latest\n`,
+              );
+            }
+          } catch {}
+        });
+      },
+    );
+    req.on("error", () => {});
+  } catch {}
 }

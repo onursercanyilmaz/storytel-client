@@ -36,6 +36,7 @@ import ReadAndListenView from "./ReadAndListenView";
 import SearchView from "./SearchView";
 import VocabularyView from "./VocabularyView";
 import { DownloadsView, StatsView } from "./StatsAndDownloadsView";
+import UpdateBanner from "./UpdateBanner";
 import { formatDurationMs } from "@/lib/format";
 
 type ActiveNav =
@@ -1225,6 +1226,9 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
 
       {/* Netflix-style Profile Picker & Manager Modal */}
       <ProfilePickerModal />
+
+      {/* Desktop Auto-Update Banner */}
+      <UpdateBanner />
 
       {/* Toast */}
       {toast && (

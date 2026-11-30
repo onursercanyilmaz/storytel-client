@@ -1,8 +1,14 @@
-const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell } = require("electron");
 const path = require("path");
 const http = require("http");
-const https = require("https");
 const fs = require("fs");
+
+let autoUpdater = null;
+try {
+  ({ autoUpdater } = require("electron-updater"));
+} catch {
+  autoUpdater = null;
+}
 
 let mainWindow = null;
 let tray = null;
@@ -10,6 +16,7 @@ let isQuitting = false;
 let isMiniMode = false;
 let savedNormalBounds = null;
 let playerState = { isPlaying: false, title: "" };
+let updateState = { status: "idle", version: "", percent: 0 };
 let serverProcess = null;
 const PORT = 38421;
 const SERVER_URL = `http://127.0.0.1:${PORT}`;
@@ -204,6 +211,21 @@ function updateTrayMenu() {
     },
     { type: "separator" },
     {
+      label:
+        updateState.status === "downloaded"
+          ? `🔄 v${updateState.version} Hazır — Yeniden Başlat`
+          : "Güncellemeleri Kontrol Et",
+      click: () => {
+        if (updateState.status === "downloaded" && autoUpdater) {
+          isQuitting = true;
+          autoUpdater.quitAndInstall(false, true);
+        } else {
+          void checkForUpdatesNow(true);
+        }
+      },
+    },
+    { type: "separator" },
+    {
       label: "Çıkış",
       click: () => {
         isQuitting = true;
@@ -251,42 +273,92 @@ ipcMain.on("desktop:player-state", (_e, state) => {
   }
 });
 
-function checkForUpdates() {
-  try {
-    const req = https.get(
-      "https://api.github.com/repos/onursercanyilmaz/storytel-client/releases/latest",
-      { headers: { "User-Agent": "storytel-client-desktop" }, timeout: 8000 },
-      (res) => {
-        if (res.statusCode !== 200) return;
-        let raw = "";
-        res.on("data", (chunk) => (raw += chunk));
-        res.on("end", () => {
-          try {
-            const rel = JSON.parse(raw);
-            const latestTag = String(rel.tag_name || "").replace(/^v/, "");
-            const current = app.getVersion();
-            if (latestTag && latestTag !== current && latestTag > current) {
-              dialog
-                .showMessageBox(mainWindow, {
-                  type: "info",
-                  title: "Güncelleme Mevcut",
-                  message: `Storytel Client v${latestTag} yayınlandı (Mevcut: v${current}).`,
-                  buttons: ["İndirme Sayfasını Aç", "Daha Sonra"],
-                  defaultId: 0,
-                })
-                .then(({ response }) => {
-                  if (response === 0) {
-                    shell.openExternal("https://github.com/onursercanyilmaz/storytel-client/releases/latest");
-                  }
-                });
-            }
-          } catch {}
-        });
-      },
-    );
-    req.on("error", () => {});
-  } catch {}
+function broadcastUpdateState(next) {
+  updateState = { ...updateState, ...next };
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("desktop:update-status", updateState);
+  }
+  updateTrayMenu();
 }
+
+function setupAutoUpdater() {
+  if (!autoUpdater || !app.isPackaged) return;
+
+  autoUpdater.autoDownload = true;
+  autoUpdater.autoInstallOnAppQuit = true;
+
+  autoUpdater.on("checking-for-update", () => {
+    broadcastUpdateState({ status: "checking", error: undefined });
+  });
+
+  autoUpdater.on("update-available", (info) => {
+    broadcastUpdateState({
+      status: "available",
+      version: info?.version || "",
+      percent: 0,
+    });
+  });
+
+  autoUpdater.on("update-not-available", () => {
+    broadcastUpdateState({ status: "not-available" });
+  });
+
+  autoUpdater.on("download-progress", (progress) => {
+    broadcastUpdateState({
+      status: "downloading",
+      percent: Math.round(progress?.percent || 0),
+    });
+  });
+
+  autoUpdater.on("update-downloaded", (info) => {
+    broadcastUpdateState({
+      status: "downloaded",
+      version: info?.version || updateState.version,
+      percent: 100,
+    });
+  });
+
+  autoUpdater.on("error", (err) => {
+    console.warn("[Electron] AutoUpdater error:", err?.message || err);
+    broadcastUpdateState({
+      status: "error",
+      error: err?.message || "Update check failed",
+    });
+  });
+}
+
+async function checkForUpdatesNow(manual = false) {
+  if (!autoUpdater || !app.isPackaged) {
+    if (manual) {
+      broadcastUpdateState({ status: "not-available" });
+    }
+    return updateState;
+  }
+  try {
+    await autoUpdater.checkForUpdates();
+  } catch (err) {
+    console.warn("[Electron] checkForUpdates failed:", err?.message || err);
+  }
+  return updateState;
+}
+
+ipcMain.handle("desktop:check-for-updates", () => checkForUpdatesNow(true));
+ipcMain.handle("desktop:download-update", async () => {
+  if (!autoUpdater || !app.isPackaged) return false;
+  try {
+    await autoUpdater.downloadUpdate();
+    return true;
+  } catch {
+    return false;
+  }
+});
+ipcMain.handle("desktop:install-update", () => {
+  if (!autoUpdater || !app.isPackaged) return false;
+  isQuitting = true;
+  autoUpdater.quitAndInstall(false, true);
+  return true;
+});
+ipcMain.handle("desktop:get-update-status", () => updateState);
 
 const gotTheLock = app.requestSingleInstanceLock();
 
@@ -306,7 +378,8 @@ if (!gotTheLock) {
       await startNextServer();
       createMainWindow();
       createTray();
-      setTimeout(checkForUpdates, 5000);
+      setupAutoUpdater();
+      setTimeout(() => void checkForUpdatesNow(false), 5000);
     } catch (err) {
       console.error("[Electron] Failed to start:", err);
       app.quit();

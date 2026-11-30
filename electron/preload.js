@@ -6,6 +6,10 @@ contextBridge.exposeInMainWorld("storytelDesktop", {
   setMiniMode: (enabled) => ipcRenderer.invoke("desktop:set-mini-mode", Boolean(enabled)),
   getMiniMode: () => ipcRenderer.invoke("desktop:get-mini-mode"),
   sendPlayerState: (state) => ipcRenderer.send("desktop:player-state", state),
+  checkForUpdates: () => ipcRenderer.invoke("desktop:check-for-updates"),
+  downloadUpdate: () => ipcRenderer.invoke("desktop:download-update"),
+  installUpdate: () => ipcRenderer.invoke("desktop:install-update"),
+  getUpdateStatus: () => ipcRenderer.invoke("desktop:get-update-status"),
   onMiniModeChange: (callback) => {
     const handler = (_event, isMini) => callback(Boolean(isMini));
     ipcRenderer.on("desktop:mini-mode-changed", handler);
@@ -15,5 +19,10 @@ contextBridge.exposeInMainWorld("storytelDesktop", {
     const handler = (_event, cmd) => callback(cmd);
     ipcRenderer.on("desktop:tray-command", handler);
     return () => ipcRenderer.removeListener("desktop:tray-command", handler);
+  },
+  onUpdateStatus: (callback) => {
+    const handler = (_event, status) => callback(status);
+    ipcRenderer.on("desktop:update-status", handler);
+    return () => ipcRenderer.removeListener("desktop:update-status", handler);
   },
 });

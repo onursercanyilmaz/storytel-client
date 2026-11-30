@@ -16,14 +16,26 @@ import type {
 } from "@/lib/storytel/types";
 import { AmbienceEngine, type AmbienceSound } from "@/lib/ambience";
 
+export interface DesktopUpdateState {
+  status: "idle" | "checking" | "available" | "downloading" | "downloaded" | "not-available" | "error";
+  version?: string;
+  percent?: number;
+  error?: string;
+}
+
 export interface StorytelDesktopBridge {
   isElectron?: boolean;
   toggleMiniMode?: () => Promise<boolean>;
   setMiniMode?: (enabled: boolean) => Promise<boolean>;
   getMiniMode?: () => Promise<boolean>;
   sendPlayerState?: (state: { isPlaying: boolean; title?: string }) => void;
+  checkForUpdates?: () => Promise<DesktopUpdateState>;
+  downloadUpdate?: () => Promise<boolean>;
+  installUpdate?: () => Promise<boolean>;
+  getUpdateStatus?: () => Promise<DesktopUpdateState>;
   onMiniModeChange?: (cb: (isMini: boolean) => void) => () => void;
   onTrayCommand?: (cb: (cmd: "toggle-play" | "skip-back" | "skip-forward") => void) => () => void;
+  onUpdateStatus?: (cb: (state: DesktopUpdateState) => void) => () => void;
 }
 
 declare global {
