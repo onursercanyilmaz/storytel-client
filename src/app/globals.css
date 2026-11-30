@@ -153,3 +153,11 @@ html.tv-mode {
 .tv-mode [data-hide-on-tv="true"] {
   display: none !important;
 }
+
+.ebook-prose [data-tv-synced="true"] {
+  border-left: 3px solid #FF5500;
+  padding-left: 12px;
+  background: rgba(255, 85, 0, 0.08);
+  border-radius: 6px;
+  transition: background-color 0.25s ease;
+}

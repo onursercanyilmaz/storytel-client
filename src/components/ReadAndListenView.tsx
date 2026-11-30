@@ -1,6 +1,6 @@
 "use client";
 
-import React, { useEffect, useMemo, useRef, useState } from "react";
+import React, { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import {
   ArrowLeft,
   Bookmark,
@@ -55,6 +55,41 @@ function normalizeBookTitle(title: string): string {
     .replace(/\s+/g, " ")
     .trim();
 }
+
+const FRONTMATTER_RE =
+  /^(?:içindekiler|table of contents|contents|künye|copyright|isbn|e-pub isbn|kapak|cover)\b/i;
+const BACKMATTER_RE =
+  /^(?:notlar|dipnotlar|açıklamalar|kısaltmalar|kaynakça|başlıca kaynaklar|bibliyografya|dizin|index|bibliography|notes|glossary)\b/i;
+
+function isUnnarratedEpubSection(
+  ch: { index: number; title: string; html: string; charCount: number },
+  totalChapters: number,
+): boolean {
+  const plainStart = ch.html
+    .replace(/<[^>]+>/g, " ")
+    .replace(/\s+/g, " ")
+    .trim()
+    .slice(0, 140);
+  const title = ch.title.trim();
+
+  if (ch.charCount <= 120) return true;
+  if (
+    ch.index <= 3 &&
+    ch.charCount < 1800 &&
+    (FRONTMATTER_RE.test(title) || FRONTMATTER_RE.test(plainStart) || /isbn\s*:?\s*978/i.test(plainStart))
+  ) {
+    return true;
+  }
+  if (
+    ch.index >= Math.floor(totalChapters * 0.6) &&
+    (BACKMATTER_RE.test(title) || BACKMATTER_RE.test(plainStart))
+  ) {
+    return true;
+  }
+  return false;
+}
+
+const SYNC_BLOCK_SELECTOR = "article p, article h1, article h2, article h3, article h4, article blockquote, article li";
 
 // Memoized so audio timeupdate ticks and vocab popup state NEVER wipe
 // innerHTML and destroy the user's active text selection!
@@ -190,7 +225,26 @@ export default function ReadAndListenView({
   const [useSerif, setUseSerif] = useState(true);
   const [readerTheme, setReaderTheme] = useState<ReaderTheme>("sepia");
   const [autoSync, setAutoSync] = useState(true);
+  const [syncOffsetSec, setSyncOffsetSec] = useState(0);
+  const lastSyncScrollMsRef = useRef(0);
   const [showMoreMenu, setShowMoreMenu] = useState(false);
+
+  useEffect(() => {
+    try {
+      const saved = localStorage.getItem(`storytel_sync_offset_${book.id}`);
+      setSyncOffsetSec(saved ? Number(saved) || 0 : 0);
+    } catch {
+      setSyncOffsetSec(0);
+    }
+  }, [book.id]);
+
+  const updateSyncOffset = (nextSec: number) => {
+    const clamped = Math.max(-3600, Math.min(3600, Math.round(nextSec)));
+    setSyncOffsetSec(clamped);
+    try {
+      localStorage.setItem(`storytel_sync_offset_${book.id}`, String(clamped));
+    } catch {}
+  };
   const moreMenuRef = useRef<HTMLDivElement | null>(null);
 
   useEffect(() => {
@@ -522,19 +576,72 @@ export default function ReadAndListenView({
     };
   }, [book.id, book.ebookId]);
 
-  // Cumulative character offsets per e-book chapter for Audio <-> Ebook Sync
-  const chapterRanges = useMemo(() => {
-    if (!ebook || ebook.totalChars <= 0) return [];
+  // Cumulative narrated character offsets per e-book chapter (excluding Künye/İçindekiler/Notlar/Kaynakça)
+  const syncMap = useMemo(() => {
+    if (!ebook || ebook.chapters.length === 0) {
+      return { ranges: [] as Array<{ index: number; startRatio: number; endRatio: number; startChars: number; charCount: number }>, totalNarratedChars: 0 };
+    }
+    const totalChapters = ebook.chapters.length;
+    const syncableFlags = ebook.chapters.map((ch) => !isUnnarratedEpubSection(ch, totalChapters));
+    let totalNarratedChars = ebook.chapters.reduce(
+      (sum, ch, i) => (syncableFlags[i] ? sum + ch.charCount : sum),
+      0,
+    );
+    const useAll = totalNarratedChars <= 0;
+    if (useAll) totalNarratedChars = Math.max(1, ebook.totalChars);
+
     let acc = 0;
-    return ebook.chapters.map((ch) => {
-      const startRatio = acc / ebook.totalChars;
+    const ranges: Array<{ index: number; startRatio: number; endRatio: number; startChars: number; charCount: number }> = [];
+    for (let i = 0; i < ebook.chapters.length; i++) {
+      const ch = ebook.chapters[i];
+      if (!useAll && !syncableFlags[i]) continue;
+      const startChars = acc;
+      const startRatio = acc / totalNarratedChars;
       acc += ch.charCount;
-      const endRatio = acc / ebook.totalChars;
-      return { index: ch.index, startRatio, endRatio };
-    });
+      const endRatio = acc / totalNarratedChars;
+      ranges.push({ index: ch.index, startRatio, endRatio, startChars, charCount: ch.charCount });
+    }
+    return { ranges, totalNarratedChars };
   }, [ebook]);
 
-  // Auto-sync e-book chapter & scroll position with live audio playback
+  const findScrollTargetForChars = useCallback(
+    (container: HTMLElement, targetCharsInChapter: number): { top: number; block: HTMLElement | null } => {
+      const blocks = Array.from(container.querySelectorAll<HTMLElement>(SYNC_BLOCK_SELECTOR));
+      if (blocks.length === 0) {
+        const ch = ebook?.chapters[chapterIdx];
+        const fallbackRatio = ch && ch.charCount > 0 ? Math.min(1, targetCharsInChapter / ch.charCount) : 0;
+        const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+        return {
+          top: Math.max(0, Math.min(maxScroll, Math.round(container.scrollHeight * fallbackRatio - container.clientHeight * 0.35))),
+          block: null,
+        };
+      }
+
+      let accChars = 0;
+      let chosen: HTMLElement = blocks[blocks.length - 1];
+      for (const b of blocks) {
+        const len = (b.textContent || "").trim().length;
+        if (accChars + len >= targetCharsInChapter) {
+          chosen = b;
+          break;
+        }
+        accChars += len;
+      }
+
+      const containerRect = container.getBoundingClientRect();
+      const blockRect = chosen.getBoundingClientRect();
+      const blockTopInScroll = blockRect.top - containerRect.top + container.scrollTop;
+      const maxScroll = Math.max(0, container.scrollHeight - container.clientHeight);
+      const top = Math.max(
+        0,
+        Math.min(maxScroll, Math.round(blockTopInScroll - container.clientHeight * 0.35)),
+      );
+      return { top, block: chosen };
+    },
+    [ebook, chapterIdx],
+  );
+
+  // Auto-sync e-book chapter & paragraph scroll position with live audio playback
   useEffect(() => {
     if (
       !autoSync ||
@@ -542,37 +649,75 @@ export default function ReadAndListenView({
       !isSameAudioBook ||
       !duration ||
       duration <= 0 ||
-      chapterRanges.length === 0
+      syncMap.ranges.length === 0
     ) {
       return;
     }
 
-    const ratio = Math.max(0, Math.min(1, currentTime / duration));
+    const effectiveTime = Math.max(0, Math.min(duration, currentTime + syncOffsetSec));
+    const ratio = Math.max(0, Math.min(1, effectiveTime / duration));
     const match =
-      chapterRanges.find((r) => ratio >= r.startRatio && ratio <= r.endRatio) ??
-      chapterRanges[chapterRanges.length - 1];
+      syncMap.ranges.find((r) => ratio >= r.startRatio && ratio <= r.endRatio) ??
+      syncMap.ranges[syncMap.ranges.length - 1];
 
-    if (match && match.index !== chapterIdx) {
+    const chapterChanged = Boolean(match && match.index !== chapterIdx);
+    if (match && chapterChanged) {
+      lastSyncScrollMsRef.current = 0;
       setChapterIdx(match.index);
+      return;
     }
 
     if (match && readerScrollRef.current) {
       const el = readerScrollRef.current;
+      const now = Date.now();
+      if (now - lastSyncScrollMsRef.current < 1600) return;
+
       const span = Math.max(0.0001, match.endRatio - match.startRatio);
       const inChapterRatio = Math.max(
         0,
         Math.min(1, (ratio - match.startRatio) / span),
       );
-      const maxScroll = Math.max(0, el.scrollHeight - el.clientHeight);
-      const targetTop = Math.max(
-        0,
-        Math.min(maxScroll, Math.round(el.scrollHeight * inChapterRatio - el.clientHeight * 0.35)),
-      );
-      if (Math.abs(el.scrollTop - targetTop) > 40) {
+      const targetChars = inChapterRatio * match.charCount;
+      const { top: targetTop, block } = findScrollTargetForChars(el, targetChars);
+
+      el.querySelectorAll<HTMLElement>("[data-tv-synced='true']").forEach((node) => {
+        node.removeAttribute("data-tv-synced");
+      });
+      if (block) block.setAttribute("data-tv-synced", "true");
+
+      if (Math.abs(el.scrollTop - targetTop) > 75) {
+        lastSyncScrollMsRef.current = now;
         el.scrollTo({ top: targetTop, behavior: "smooth" });
       }
     }
-  }, [autoSync, ebook, isSameAudioBook, currentTime, duration, chapterRanges, chapterIdx]);
+  }, [autoSync, ebook, isSameAudioBook, currentTime, duration, syncOffsetSec, syncMap, chapterIdx, findScrollTargetForChars]);
+
+  const handleCalibrateToCurrentView = () => {
+    if (!readerScrollRef.current || !duration || duration <= 0 || syncMap.totalNarratedChars <= 0) {
+      setAutoSync(true);
+      return;
+    }
+    const el = readerScrollRef.current;
+    const range = syncMap.ranges.find((r) => r.index === chapterIdx);
+    if (!range) {
+      setAutoSync(true);
+      return;
+    }
+    const anchorY = el.scrollTop + el.clientHeight * 0.35;
+    const containerRect = el.getBoundingClientRect();
+    const blocks = Array.from(el.querySelectorAll<HTMLElement>(SYNC_BLOCK_SELECTOR));
+    let charsBefore = 0;
+    for (const b of blocks) {
+      const topInScroll = b.getBoundingClientRect().top - containerRect.top + el.scrollTop;
+      if (topInScroll >= anchorY) break;
+      charsBefore += (b.textContent || "").trim().length;
+    }
+    const expectedRatio = Math.max(0, Math.min(1, (range.startChars + charsBefore) / syncMap.totalNarratedChars));
+    const expectedSec = expectedRatio * duration;
+    updateSyncOffset(expectedSec - currentTime);
+    lastSyncScrollMsRef.current = 0;
+    setAutoSync(true);
+  };
 
   // Pause auto-sync immediately when the user manually scrolls the reader (TV D-pad, wheel, touch)
   useEffect(() => {
@@ -1318,6 +1463,54 @@ export default function ReadAndListenView({
                       ? "Bölüm Sonu"
                       : "Chapter"
                     : formatTime(sleepTimer.remainingSec)}
+              </button>
+            </div>
+
+            {/* Sync Calibration Row (-30s / Sync Here / +30s) */}
+            <div className="flex items-center justify-between gap-1.5 pt-1 border-t st-border/60">
+              <button
+                type="button"
+                onClick={() => {
+                  lastSyncScrollMsRef.current = 0;
+                  updateSyncOffset(syncOffsetSec - 30);
+                  setAutoSync(true);
+                }}
+                className="px-2 py-1 rounded-lg text-[10px] font-bold st-bg border st-border st-muted hover:st-ink cursor-pointer"
+                title={lang === "tr" ? "Metin sesin ilerisindeyse geri çek (-30 sn)" : "Shift synced text earlier (-30s)"}
+              >
+                -30s
+              </button>
+
+              <button
+                type="button"
+                onClick={handleCalibrateToCurrentView}
+                className={`flex-1 py-1 px-2 rounded-lg text-[10px] font-bold flex items-center justify-center gap-1 cursor-pointer transition ${
+                  autoSync
+                    ? "st-accent-soft text-[#FF5500]"
+                    : "st-bg border st-border st-ink hover:border-[#FF5500]"
+                }`}
+                title={lang === "tr" ? "Ekrandaki metni şu anki ses zamanıyla eşitle" : "Calibrate sync to visible text"}
+              >
+                <Link2 className="w-3 h-3 shrink-0" />
+                <span className="truncate">
+                  {lang === "tr" ? "Buraya Eşitle" : "Sync Here"}
+                  {syncOffsetSec !== 0
+                    ? ` (${syncOffsetSec > 0 ? "+" : ""}${Math.round(syncOffsetSec / 60 * 10) / 10}dk)`
+                    : ""}
+                </span>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => {
+                  lastSyncScrollMsRef.current = 0;
+                  updateSyncOffset(syncOffsetSec + 30);
+                  setAutoSync(true);
+                }}
+                className="px-2 py-1 rounded-lg text-[10px] font-bold st-bg border st-border st-muted hover:st-ink cursor-pointer"
+                title={lang === "tr" ? "Metin sesin gerisindeyse ileri al (+30 sn)" : "Shift synced text later (+30s)"}
+              >
+                +30s
               </button>
             </div>
           </div>
