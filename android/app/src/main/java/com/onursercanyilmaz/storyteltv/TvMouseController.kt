@@ -81,6 +81,7 @@ class TvMouseController(
                 cursorX = (overlayView.width.takeIf { it > 0 } ?: 1920) * 0.5f
                 cursorY = (overlayView.height.takeIf { it > 0 } ?: 1080) * 0.5f
             }
+            overlayView.showHintBriefly()
             overlayView.visibility = View.VISIBLE
             overlayView.invalidate()
             if (showToast) {
@@ -386,11 +387,17 @@ class TvMouseController(
         }
         private val badgeRect = RectF()
         private var clickPulseUntilMs = 0L
+        private var hintVisibleUntilMs = 0L
 
         init {
             visibility = GONE
             isClickable = false
             isFocusable = false
+        }
+
+        fun showHintBriefly() {
+            hintVisibleUntilMs = SystemClock.uptimeMillis() + 3000L
+            postInvalidateDelayed(3050L)
         }
 
         fun triggerClickPulse() {
@@ -404,26 +411,28 @@ class TvMouseController(
 
             val x = if (cursorX >= 0f) cursorX else width * 0.5f
             val y = if (cursorY >= 0f) cursorY else height * 0.5f
+            val now = SystemClock.uptimeMillis()
 
-            // Top-center compact indicator pill
-            val label = "Fare Modu  •  Çift OK / Geri: Kapat"
-            val textW = badgeTextPaint.measureText(label)
-            val padX = 14f * density
-            val pillH = 26f * density
-            val topY = 10f * density
-            badgeRect.set(
-                width * 0.5f - textW * 0.5f - padX,
-                topY,
-                width * 0.5f + textW * 0.5f + padX,
-                topY + pillH
-            )
-            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgeBgPaint)
-            canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgeBorderPaint)
-            val textY = topY + pillH * 0.5f - (badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
-            canvas.drawText(label, width * 0.5f, textY, badgeTextPaint)
+            // Top-center compact indicator pill (auto-hides after 3s so UI stays unobstructed)
+            if (now < hintVisibleUntilMs) {
+                val label = "Fare Modu  •  Çift OK / Geri: Kapat"
+                val textW = badgeTextPaint.measureText(label)
+                val padX = 14f * density
+                val pillH = 26f * density
+                val topY = 10f * density
+                badgeRect.set(
+                    width * 0.5f - textW * 0.5f - padX,
+                    topY,
+                    width * 0.5f + textW * 0.5f + padX,
+                    topY + pillH
+                )
+                canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgeBgPaint)
+                canvas.drawRoundRect(badgeRect, pillH * 0.5f, pillH * 0.5f, badgeBorderPaint)
+                val textY = topY + pillH * 0.5f - (badgeTextPaint.descent() + badgeTextPaint.ascent()) * 0.5f
+                canvas.drawText(label, width * 0.5f, textY, badgeTextPaint)
+            }
 
             // Click ripple
-            val now = SystemClock.uptimeMillis()
             if (now < clickPulseUntilMs) {
                 val p = 1f - (clickPulseUntilMs - now) / 260f
                 pulsePaint.alpha = ((1f - p) * 220).toInt().coerceIn(0, 220)

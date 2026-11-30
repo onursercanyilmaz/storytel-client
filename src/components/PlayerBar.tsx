@@ -863,9 +863,9 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
         />
       </div>
 
-      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-4">
+      <div className="max-w-7xl mx-auto px-4 sm:px-6 py-3 flex items-center justify-between gap-2 sm:gap-4">
         {/* Book Info + Expand */}
-        <div className="flex items-center gap-3 min-w-0 w-1/3">
+        <div className="flex items-center gap-3 min-w-0 flex-1">
           <button
             type="button"
             onClick={() => setExpanded(true)}
@@ -904,7 +904,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
         </div>
 
         {/* Center Controls */}
-        <div className="flex items-center gap-3 sm:gap-5">
+        <div className="flex items-center justify-center gap-2 sm:gap-4 shrink-0">
           <button
             type="button"
             onClick={() => skip(-15)}
@@ -945,7 +945,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
         </div>
 
         {/* Right Controls */}
-        <div className="flex items-center justify-end gap-1 sm:gap-2 w-1/3">
+        <div className="flex items-center justify-end gap-0.5 sm:gap-1 shrink-0">
           <button
             type="button"
             onClick={() => toggleSheet("speed")}
@@ -1033,7 +1033,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
             )}
           </button>
 
-          <div className="hidden md:flex items-center gap-1.5 ml-1">
+          <div className="hidden lg:flex items-center gap-1.5 ml-1">
             <button
               type="button"
               onClick={toggleMute}

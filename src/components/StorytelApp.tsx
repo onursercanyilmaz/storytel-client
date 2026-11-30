@@ -562,11 +562,11 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
                     {t("search.button")}
                   </button>
                 </div>
-              ) : (
+              ) : !isAndroidTv ? (
                 <kbd className="hidden sm:inline-flex items-center absolute right-3.5 top-1/2 -translate-y-1/2 px-2 py-0.5 rounded-md st-surface border st-border text-[11px] st-muted font-mono pointer-events-none">
                   Ctrl K
                 </kbd>
-              )}
+              ) : null}
             </div>
           </form>
 
