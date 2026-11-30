@@ -571,7 +571,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
   // Storytel Mobile-Style Full-Screen Expanded Player
   if (expanded) {
     return (
-      <div className="fixed inset-0 z-50 st-bg flex flex-col overflow-hidden">
+      <div className="fixed inset-0 z-50 st-bg flex flex-col overflow-y-auto overflow-x-hidden">
         {/* Soft ambient tint from cover */}
         {currentBook.coverUrl && (
           <div
@@ -581,9 +581,11 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
         )}
 
         {/* Top Header */}
-        <div className="relative z-10 px-6 py-5 flex items-center justify-between max-w-2xl w-full mx-auto">
+        <div className="relative z-10 px-6 py-3 flex items-center justify-between max-w-2xl w-full mx-auto shrink-0">
           <button
             type="button"
+            data-tv-close="true"
+            aria-label="Kapat"
             onClick={() => {
               setExpanded(false);
               setOpenSheet("none");
@@ -606,6 +608,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
           <div className="flex items-center gap-2">
             <button
               type="button"
+              data-hide-on-tv="true"
               onClick={() => void openOrToggleMini()}
               className={`p-2 rounded-full st-surface border st-border transition cursor-pointer ${
                 isMiniOpen ? "text-[#FF5500]" : "st-ink hover:text-[#FF5500]"
@@ -641,10 +644,10 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
             <img
               src={currentBook.coverUrl}
               alt={currentBook.title}
-              className="w-60 h-60 sm:w-72 sm:h-72 rounded-2xl object-cover st-cover-shadow mb-8"
+              className="w-40 h-40 sm:w-52 sm:h-52 rounded-2xl object-cover st-cover-shadow mb-4"
             />
           ) : (
-            <div className="w-60 h-60 rounded-2xl st-surface-alt mb-8" />
+            <div className="w-40 h-40 sm:w-52 sm:h-52 rounded-2xl st-surface-alt mb-4" />
           )}
 
           <h2 className="font-serif-st text-2xl font-bold st-ink text-center leading-snug line-clamp-2">
@@ -658,7 +661,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
           )}
 
           {/* Scrubber */}
-          <div className="w-full mt-8 space-y-2">
+          <div className="w-full mt-4 space-y-2">
             <div className="relative flex items-center h-4">
               <div className="w-full h-1.5 st-surface-alt rounded-full overflow-hidden">
                 <div
@@ -725,7 +728,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
         </div>
 
         {/* Classic Storytel Bottom Bar */}
-        <div className="relative z-10 max-w-2xl w-full mx-auto px-6 pb-8 pt-4">
+        <div className="relative z-10 max-w-2xl w-full mx-auto px-6 pb-5 pt-3 shrink-0">
           <div className="grid grid-cols-7 gap-1 st-surface border st-border rounded-full p-2 shadow-lg">
             <button
               type="button"
@@ -1071,6 +1074,7 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
 
           <button
             type="button"
+            data-hide-on-tv="true"
             onClick={() => void openOrToggleMini()}
             className={`p-2 rounded-full transition cursor-pointer ${
               isMiniOpen

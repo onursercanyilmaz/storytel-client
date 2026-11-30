@@ -147,3 +147,7 @@ html.tv-mode {
   transform: none;
   outline-offset: -3px !important;
 }
+
+.tv-mode [data-hide-on-tv="true"] {
+  display: none !important;
+}

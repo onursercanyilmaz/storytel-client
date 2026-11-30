@@ -798,7 +798,7 @@ export default function ReadAndListenView({
                       </span>
                       <button
                         type="button"
-                        onClick={() => setFontSize((s) => Math.min(28, s + 2))}
+                        onClick={() => setFontSize((s) => Math.min(32, s + 2))}
                         className="px-2.5 py-1.5 st-muted hover:st-ink cursor-pointer"
                         title={lang === "tr" ? "Yazıyı büyüt" : "Increase font size"}
                       >
@@ -968,10 +968,10 @@ export default function ReadAndListenView({
       </header>
 
       {/* Split Workspace: Full-width Reader when audio pane hidden, or 65% Reader | 35% Audio */}
-      <div className="flex-1 min-h-0 grid grid-cols-1 lg:grid-cols-12">
+      <div className="flex-1 min-h-0 grid grid-cols-1 md:grid-cols-12">
         {/* LEFT PANE: E-BOOK READER */}
         <section
-          className={`${showAudioPane ? "lg:col-span-8 border-r" : "lg:col-span-12"} flex flex-col min-h-0`}
+          className={`${showAudioPane ? "md:col-span-8 border-r" : "md:col-span-12"} flex flex-col min-h-0`}
           style={{
             backgroundColor: activeTheme.bg,
             color: activeTheme.text,
@@ -1159,18 +1159,18 @@ export default function ReadAndListenView({
 
         {/* RIGHT PANE: LIVE AUDIOBOOK COMPANION */}
         {showAudioPane && (
-        <aside className="lg:col-span-4 st-surface flex flex-col min-h-0 overflow-hidden">
+        <aside className="md:col-span-4 st-surface flex flex-col min-h-0 overflow-hidden">
           {/* Audio Player Card */}
-          <div className="p-5 border-b st-border space-y-4 shrink-0">
-            <div className="flex items-center gap-3.5">
+          <div className="p-3.5 md:p-4 border-b st-border space-y-3 shrink-0">
+            <div className="flex items-center gap-3">
               {audioBook.coverUrl ? (
                 <img
                   src={audioBook.coverUrl}
                   alt={audioBook.title}
-                  className="w-16 h-16 rounded-xl object-cover st-cover-shadow shrink-0"
+                  className="w-12 h-12 md:w-14 md:h-14 rounded-xl object-cover st-cover-shadow shrink-0"
                 />
               ) : (
-                <div className="w-16 h-16 rounded-xl st-surface-alt flex items-center justify-center shrink-0">
+                <div className="w-12 h-12 md:w-14 md:h-14 rounded-xl st-surface-alt flex items-center justify-center shrink-0">
                   <Headphones className="w-6 h-6 st-muted" />
                 </div>
               )}

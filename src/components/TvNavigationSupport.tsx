@@ -192,8 +192,13 @@ export default function TvNavigationSupport() {
       document.dispatchEvent(new KeyboardEvent("keydown", { key: "Escape", bubbles: true }));
 
       // 2. Try clicking top-most explicit back/close controls inside modals/reader
+      const explicitClose = Array.from(
+        document.querySelectorAll<HTMLElement>('[data-tv-close="true"]'),
+      )
+        .filter(isVisible)
+        .pop();
       const closeBtn =
-        document.querySelector<HTMLElement>('[data-tv-close="true"]') ||
+        explicitClose ||
         Array.from(
           document.querySelectorAll<HTMLElement>(
             '[aria-label="Kapat"], [aria-label="Close"]',
