@@ -330,8 +330,16 @@ export default function SearchView({
                   return (
                     <div
                       key={book.id}
+                      role="button"
+                      tabIndex={0}
                       className="group flex flex-col rounded-2xl st-surface border st-border overflow-hidden hover:border-[#FF5500]/50 transition-all shadow-sm hover:shadow-md cursor-pointer"
                       onClick={() => onOpenDetail(book.id)}
+                      onKeyDown={(e) => {
+                        if (e.key === "Enter" || e.key === " ") {
+                          e.preventDefault();
+                          onOpenDetail(book.id);
+                        }
+                      }}
                     >
                       {/* Cover with Format Badges */}
                       <div className="relative aspect-square overflow-hidden bg-zinc-900">
@@ -649,7 +657,15 @@ export default function SearchView({
               return (
                 <div
                   key={book.id}
+                  role="button"
+                  tabIndex={0}
                   onClick={() => setSelectedId(book.id)}
+                  onKeyDown={(e) => {
+                    if (e.key === "Enter" || e.key === " ") {
+                      e.preventDefault();
+                      setSelectedId(book.id);
+                    }
+                  }}
                   className={`p-3 rounded-2xl border flex items-center gap-3.5 transition cursor-pointer ${
                     isSelected
                       ? "st-accent-soft border-[#FF5500]/50"

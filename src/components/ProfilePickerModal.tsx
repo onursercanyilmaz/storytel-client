@@ -389,12 +389,14 @@ export default function ProfilePickerModal() {
           /* Profile Cards Grid (Netflix Style) */
           <>
             <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-4 sm:gap-6 justify-center max-w-2xl mx-auto mb-10">
-              {profiles.map((p) => {
+              {profiles.map((p, idx) => {
                 const isActive = activeProfile?.id === p.id;
                 return (
-                  <div
+                  <button
+                    type="button"
                     key={p.id}
-                    className="flex flex-col items-center group cursor-pointer"
+                    autoFocus={isActive || (idx === 0 && !activeProfile)}
+                    className="flex flex-col items-center group cursor-pointer rounded-3xl p-2 bg-transparent border-0 focus:outline-none"
                     onClick={() => {
                       if (isManaging) {
                         openEditForm(p);
@@ -447,14 +449,15 @@ export default function ProfilePickerModal() {
                         )}
                       </div>
                     </div>
-                  </div>
+                  </button>
                 );
               })}
 
               {/* Add Profile Button (if < 5 profiles) */}
               {profiles.length < MAX_PROFILES && (
-                <div
-                  className="flex flex-col items-center group cursor-pointer"
+                <button
+                  type="button"
+                  className="flex flex-col items-center group cursor-pointer rounded-3xl p-2 bg-transparent border-0 focus:outline-none"
                   onClick={openAddForm}
                 >
                   <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-3xl border-2 border-dashed st-border flex items-center justify-center st-muted group-hover:border-[#FF5500] group-hover:text-[#FF5500] group-hover:scale-105 group-hover:-translate-y-1 transition duration-200 mb-3">
@@ -466,7 +469,7 @@ export default function ProfilePickerModal() {
                   <div className="text-[11px] st-muted">
                     {profiles.length}/{MAX_PROFILES}
                   </div>
-                </div>
+                </button>
               )}
             </div>
 

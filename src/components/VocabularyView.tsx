@@ -378,9 +378,10 @@ export default function VocabularyView() {
                   : "New card (SM-2)"}
             </span>
           </div>
-          <div
+          <button
+            type="button"
             onClick={() => setFlipped((f) => !f)}
-            className="min-h-[260px] rounded-3xl st-surface border-2 border-[#FF5500]/40 p-8 flex flex-col items-center justify-center text-center cursor-pointer shadow-xl transition hover:border-[#FF5500]"
+            className="w-full min-h-[260px] rounded-3xl st-surface border-2 border-[#FF5500]/40 p-8 flex flex-col items-center justify-center text-center cursor-pointer shadow-xl transition hover:border-[#FF5500]"
           >
             <span className="text-[11px] font-bold uppercase tracking-widest text-[#FF5500] mb-3">
               {flipped
@@ -420,7 +421,7 @@ export default function VocabularyView() {
                 )}
               </>
             )}
-          </div>
+          </button>
 
           <div className="flex items-center justify-between gap-3">
             <button
