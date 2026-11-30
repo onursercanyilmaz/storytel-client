@@ -7,6 +7,7 @@ import { ProfileProvider } from "@/components/ProfileContext";
 import { PlayerProvider } from "@/components/PlayerContext";
 import LoginView from "@/components/LoginView";
 import StorytelApp from "@/components/StorytelApp";
+import UpdateBanner from "@/components/UpdateBanner";
 
 function AppRoot() {
   const [checking, setChecking] = useState(true);
@@ -73,6 +74,7 @@ export default function HomePage() {
   return (
     <PreferencesProvider>
       <AppRoot />
+      <UpdateBanner />
     </PreferencesProvider>
   );
 }

@@ -12,6 +12,8 @@ interface WebUpdateInfo {
   releaseUrl: string;
 }
 
+const CHECK_INTERVAL_MS = 30 * 60 * 1000; // 30 minutes
+
 export default function UpdateBanner() {
   const { lang } = usePreferences();
   const [updateState, setUpdateState] = useState<DesktopUpdateState | null>(null);
@@ -34,7 +36,11 @@ export default function UpdateBanner() {
 
       const unsub = bridge.onUpdateStatus?.((next) => {
         setUpdateState(next);
-        if (next.status === "downloaded" || next.status === "available") {
+        if (
+          next.status === "downloaded" ||
+          next.status === "available" ||
+          next.status === "manual-available"
+        ) {
           setDismissed(false);
         }
       });
@@ -44,29 +50,35 @@ export default function UpdateBanner() {
       };
     }
 
-    // Web / npm CLI update reminder (checked once per browser session)
-    try {
-      if (sessionStorage.getItem("st_update_dismissed") === "1") return;
-    } catch {}
-
+    // Web / npm CLI update reminder (checked on mount & every 30 minutes)
     let active = true;
-    fetch("/api/app/version")
-      .then((r) => (r.ok ? r.json() : null))
-      .then((data) => {
-        if (!active || !data?.updateAvailable || !data?.latestVersion) return;
-        setWebUpdate({
-          currentVersion: data.currentVersion,
-          latestVersion: data.latestVersion,
-          npmCommand: data.npmCommand || "npm i -g storytel-client@latest",
-          releaseUrl:
-            data.releaseUrl ||
-            "https://github.com/onursercanyilmaz/storytel-client/releases/latest",
-        });
-      })
-      .catch(() => {});
+    const checkWeb = () => {
+      try {
+        if (sessionStorage.getItem("st_update_dismissed") === "1") return;
+      } catch {}
+
+      fetch("/api/app/version")
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (!active || !data?.updateAvailable || !data?.latestVersion) return;
+          setWebUpdate({
+            currentVersion: data.currentVersion,
+            latestVersion: data.latestVersion,
+            npmCommand: data.npmCommand || "npm i -g storytel-client@latest",
+            releaseUrl:
+              data.releaseUrl ||
+              "https://github.com/onursercanyilmaz/storytel-client/releases/latest",
+          });
+        })
+        .catch(() => {});
+    };
+
+    checkWeb();
+    const timer = setInterval(checkWeb, CHECK_INTERVAL_MS);
 
     return () => {
       active = false;
+      clearInterval(timer);
     };
   }, []);
 
@@ -145,10 +157,11 @@ export default function UpdateBanner() {
     );
   }
 
-  // Electron Desktop Auto-Updater Banner
+  // Electron Desktop Auto-Updater & Fallback Banner
   if (!updateState) return null;
   if (
     updateState.status !== "available" &&
+    updateState.status !== "manual-available" &&
     updateState.status !== "downloading" &&
     updateState.status !== "downloaded"
   ) {
@@ -156,12 +169,17 @@ export default function UpdateBanner() {
   }
 
   const isReady = updateState.status === "downloaded";
+  const isManual = updateState.status === "manual-available";
   const versionLabel = updateState.version ? `v${updateState.version}` : "";
 
   return (
     <div className="fixed top-4 right-4 z-50 max-w-sm rounded-2xl st-surface border border-[#FF5500]/45 shadow-2xl p-3.5 flex items-center gap-3">
       <div className="w-9 h-9 rounded-xl st-accent-soft text-[#FF5500] flex items-center justify-center shrink-0">
-        {isReady ? <Sparkles className="w-4 h-4" /> : <Download className="w-4 h-4 animate-bounce" />}
+        {isReady || isManual ? (
+          <Sparkles className="w-4 h-4" />
+        ) : (
+          <Download className="w-4 h-4 animate-bounce" />
+        )}
       </div>
 
       <div className="min-w-0 flex-1">
@@ -170,16 +188,24 @@ export default function UpdateBanner() {
             ? lang === "tr"
               ? `Güncelleme hazır ${versionLabel}`
               : `Update ready ${versionLabel}`
-            : lang === "tr"
-              ? `Güncelleme indiriliyor ${versionLabel}`
-              : `Downloading update ${versionLabel}`}
+            : isManual
+              ? lang === "tr"
+                ? `Yeni sürüm mevcut ${versionLabel}`
+                : `New version available ${versionLabel}`
+              : lang === "tr"
+                ? `Güncelleme indiriliyor ${versionLabel}`
+                : `Downloading update ${versionLabel}`}
         </div>
         <div className="text-[11px] st-muted mt-0.5">
           {isReady
             ? lang === "tr"
               ? "Kurmak için yeniden başlat"
               : "Restart to apply the new version"
-            : `${updateState.percent ?? 0}%`}
+            : isManual
+              ? lang === "tr"
+                ? "Yeni sürümü indirip güncelleyebilirsin"
+                : "Download the latest release"
+              : `${updateState.percent ?? 0}%`}
         </div>
       </div>
 
@@ -192,6 +218,21 @@ export default function UpdateBanner() {
           <RefreshCw className="w-3.5 h-3.5" />
           <span>{lang === "tr" ? "Yeniden Başlat" : "Restart"}</span>
         </button>
+      )}
+
+      {isManual && (
+        <a
+          href={
+            updateState.releaseUrl ||
+            "https://github.com/onursercanyilmaz/storytel-client/releases/latest"
+          }
+          target="_blank"
+          rel="noopener noreferrer"
+          className="px-3 py-1.5 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1 hover:opacity-95 transition shrink-0 shadow"
+        >
+          <span>{lang === "tr" ? "İndir" : "Download"}</span>
+          <ExternalLink className="w-3 h-3" />
+        </a>
       )}
 
       <button

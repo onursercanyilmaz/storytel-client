@@ -17,9 +17,18 @@ import type {
 import { AmbienceEngine, type AmbienceSound } from "@/lib/ambience";
 
 export interface DesktopUpdateState {
-  status: "idle" | "checking" | "available" | "downloading" | "downloaded" | "not-available" | "error";
+  status:
+    | "idle"
+    | "checking"
+    | "available"
+    | "manual-available"
+    | "downloading"
+    | "downloaded"
+    | "not-available"
+    | "error";
   version?: string;
   percent?: number;
+  releaseUrl?: string;
   error?: string;
 }
 

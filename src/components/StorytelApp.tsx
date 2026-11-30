@@ -36,7 +36,6 @@ import ReadAndListenView from "./ReadAndListenView";
 import SearchView from "./SearchView";
 import VocabularyView from "./VocabularyView";
 import { DownloadsView, StatsView } from "./StatsAndDownloadsView";
-import UpdateBanner from "./UpdateBanner";
 import DownloadToast from "./DownloadToast";
 import { formatDurationMs } from "@/lib/format";
 
@@ -1228,9 +1227,6 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
 
       {/* Netflix-style Profile Picker & Manager Modal */}
       <ProfilePickerModal />
-
-      {/* Desktop Auto-Update Banner */}
-      <UpdateBanner />
 
       {/* Live Desktop / Web File Download Toast */}
       <DownloadToast />

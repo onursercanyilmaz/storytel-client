@@ -1,6 +1,7 @@
-const { app, BrowserWindow, Menu, Tray, ipcMain, nativeImage, shell } = require("electron");
+const { app, BrowserWindow, Menu, Tray, dialog, ipcMain, nativeImage, shell } = require("electron");
 const path = require("path");
 const http = require("http");
+const https = require("https");
 const fs = require("fs");
 
 let autoUpdater = null;
@@ -322,25 +323,94 @@ function setupAutoUpdater() {
   });
 
   autoUpdater.on("error", (err) => {
-    console.warn("[Electron] AutoUpdater error:", err?.message || err);
-    broadcastUpdateState({
-      status: "error",
-      error: err?.message || "Update check failed",
-    });
+    console.warn("[Electron] AutoUpdater error, falling back to GitHub Releases:", err?.message || err);
+    void checkGithubReleaseFallback(false);
+  });
+}
+
+function isNewerSemver(latest, current) {
+  const parse = (v) =>
+    String(v || "")
+      .replace(/^v/, "")
+      .split("-")[0]
+      .split(".")
+      .map((n) => parseInt(n, 10) || 0);
+  const a = parse(latest);
+  const b = parse(current);
+  for (let i = 0; i < 3; i++) {
+    if ((a[i] || 0) > (b[i] || 0)) return true;
+    if ((a[i] || 0) < (b[i] || 0)) return false;
+  }
+  return false;
+}
+
+function checkGithubReleaseFallback(manual = false) {
+  return new Promise((resolve) => {
+    try {
+      const req = https.get(
+        "https://api.github.com/repos/onursercanyilmaz/storytel-client/releases/latest",
+        { headers: { "User-Agent": "storytel-client-desktop" }, timeout: 8000 },
+        (res) => {
+          if (res.statusCode !== 200) {
+            resolve(updateState);
+            return;
+          }
+          let raw = "";
+          res.on("data", (chunk) => (raw += chunk));
+          res.on("end", () => {
+            try {
+              const rel = JSON.parse(raw);
+              const latestTag = String(rel.tag_name || "").replace(/^v/, "");
+              const current = app.getVersion();
+              if (latestTag && isNewerSemver(latestTag, current)) {
+                broadcastUpdateState({
+                  status: "manual-available",
+                  version: latestTag,
+                  releaseUrl:
+                    rel.html_url ||
+                    "https://github.com/onursercanyilmaz/storytel-client/releases/latest",
+                });
+              } else {
+                broadcastUpdateState({ status: "not-available" });
+                if (manual && mainWindow) {
+                  void dialog.showMessageBox(mainWindow, {
+                    type: "info",
+                    title: "Güncelleme Kontrolü",
+                    message: `Storytel Client güncel (v${current}).`,
+                    buttons: ["Tamam"],
+                  });
+                }
+              }
+            } catch {}
+            resolve(updateState);
+          });
+        },
+      );
+      req.on("error", () => resolve(updateState));
+    } catch {
+      resolve(updateState);
+    }
   });
 }
 
 async function checkForUpdatesNow(manual = false) {
-  if (!autoUpdater || !app.isPackaged) {
-    if (manual) {
-      broadcastUpdateState({ status: "not-available" });
-    }
-    return updateState;
+  const isPortable = Boolean(process.env.PORTABLE_EXECUTABLE_DIR);
+  if (!autoUpdater || !app.isPackaged || isPortable) {
+    return checkGithubReleaseFallback(manual);
   }
   try {
-    await autoUpdater.checkForUpdates();
+    const result = await autoUpdater.checkForUpdates();
+    if (manual && result?.updateInfo?.version && !isNewerSemver(result.updateInfo.version, app.getVersion()) && mainWindow) {
+      void dialog.showMessageBox(mainWindow, {
+        type: "info",
+        title: "Güncelleme Kontrolü",
+        message: `Storytel Client güncel (v${app.getVersion()}).`,
+        buttons: ["Tamam"],
+      });
+    }
   } catch (err) {
-    console.warn("[Electron] checkForUpdates failed:", err?.message || err);
+    console.warn("[Electron] checkForUpdates failed, using fallback:", err?.message || err);
+    return checkGithubReleaseFallback(manual);
   }
   return updateState;
 }
@@ -526,6 +596,7 @@ if (!gotTheLock) {
       createTray();
       setupAutoUpdater();
       setTimeout(() => void checkForUpdatesNow(false), 5000);
+      setInterval(() => void checkForUpdatesNow(false), 30 * 60 * 1000);
     } catch (err) {
       console.error("[Electron] Failed to start:", err);
       app.quit();
