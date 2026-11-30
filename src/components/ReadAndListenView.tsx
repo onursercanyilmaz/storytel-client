@@ -746,6 +746,13 @@ export default function ReadAndListenView({
             <a
               href={`/api/ebook/${encodeURIComponent(book.id)}/download?ebookId=${book.ebookId || ""}`}
               download
+              onClick={() =>
+                window.dispatchEvent(
+                  new CustomEvent("storytel-web-download", {
+                    detail: { title: book.title, format: "EPUB" },
+                  }),
+                )
+              }
               className="px-3 py-1.5 rounded-full st-bg border st-border hover:border-emerald-500 hover:text-emerald-500 text-xs font-semibold st-ink flex items-center gap-1.5 transition cursor-pointer shrink-0"
               title={lang === "tr" ? "EPUB dosyasını bilgisayarına indir" : "Download EPUB file"}
             >

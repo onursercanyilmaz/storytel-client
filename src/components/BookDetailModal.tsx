@@ -13,8 +13,10 @@ import {
   Heart,
   ListMusic,
   Loader2,
+  Pause,
   Play,
   Plus,
+  StickyNote,
   Trash2,
   X,
 } from "lucide-react";
@@ -25,6 +27,7 @@ import type {
 } from "@/lib/storytel/types";
 import { usePlayer } from "./PlayerContext";
 import { usePreferences } from "./PreferencesContext";
+import BookNotesPanel from "./BookNotesPanel";
 import {
   formatBytes,
   formatDurationMs,
@@ -58,10 +61,21 @@ export default function BookDetailModal({
   onDownloadChange,
 }: BookDetailModalProps) {
   const { t, lang } = usePreferences();
-  const { playBook, currentBook, currentTime, refreshBookmarks } = usePlayer();
+  const {
+    playBook,
+    togglePlay,
+    currentBook,
+    currentTime,
+    isPlaying,
+    isBuffering,
+    error: playerError,
+    refreshBookmarks,
+  } = usePlayer();
   const [detail, setDetail] = useState<BookDetailResponse | null>(null);
   const [loading, setLoading] = useState(true);
-  const [tab, setTab] = useState<"about" | "chapters" | "bookmarks">("about");
+  const [startingPlay, setStartingPlay] = useState(false);
+  const [tab, setTab] = useState<"about" | "chapters" | "bookmarks" | "notes">("about");
+  const [notesCount, setNotesCount] = useState(0);
   const [shelfBusy, setShelfBusy] = useState(false);
   const [dlStatus, setDlStatus] = useState<{
     downloaded: boolean;
@@ -94,6 +108,30 @@ export default function BookDetailModal({
       });
     return () => {
       active = false;
+    };
+  }, [bookId]);
+
+  useEffect(() => {
+    let active = true;
+    const fetchNotesCount = () => {
+      fetch(`/api/notes?bookId=${encodeURIComponent(bookId)}`, { cache: "no-store" })
+        .then((r) => (r.ok ? r.json() : null))
+        .then((data) => {
+          if (active && Array.isArray(data?.notes)) {
+            setNotesCount(data.notes.length);
+          }
+        })
+        .catch(() => {});
+    };
+    fetchNotesCount();
+    const onNotesUpdated = (e: Event) => {
+      const ce = e as CustomEvent<{ bookId?: string }>;
+      if (!ce.detail?.bookId || ce.detail.bookId === bookId) fetchNotesCount();
+    };
+    window.addEventListener("notes-updated", onNotesUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener("notes-updated", onNotesUpdated);
     };
   }, [bookId]);
 
@@ -150,20 +188,33 @@ export default function BookDetailModal({
     (durationMs > 0 ? Math.round((durationMs / 1000) * 8500) : null);
   const ebookBytes = detail?.ebookBytes ?? null;
 
-  const handlePlay = (startSec?: number) => {
-    void playBook(
-      {
-        id: bookId,
-        abookId,
-        title,
-        authors,
-        narrators,
-        coverUrl,
-        durationMs,
-        positionMs,
-      },
-      startSec,
-    );
+  const isThisBook = currentBook?.id === bookId;
+  const isThisPlaying = isThisBook && isPlaying;
+  const isThisBuffering = (isThisBook && isBuffering) || (startingPlay && !isThisPlaying);
+
+  const handlePlay = async (startSec?: number) => {
+    if (isThisBook && typeof startSec !== "number") {
+      togglePlay();
+      return;
+    }
+    setStartingPlay(true);
+    try {
+      await playBook(
+        {
+          id: bookId,
+          abookId,
+          title,
+          authors,
+          narrators,
+          coverUrl,
+          durationMs,
+          positionMs,
+        },
+        startSec,
+      );
+    } finally {
+      setStartingPlay(false);
+    }
   };
 
   const handleStartDownload = async () => {
@@ -299,11 +350,33 @@ export default function BookDetailModal({
               {hasAbook && (
                 <button
                   type="button"
-                  onClick={() => handlePlay()}
-                  className="px-5 py-2.5 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 shadow-md shadow-[#FF5500]/25 transition cursor-pointer"
+                  onClick={() => void handlePlay()}
+                  className={`px-5 py-2.5 rounded-full text-xs font-bold flex items-center gap-1.5 shadow-md transition cursor-pointer ${
+                    isThisPlaying
+                      ? "bg-emerald-600 hover:bg-emerald-500 text-white shadow-emerald-500/25"
+                      : "st-accent-bg text-white shadow-[#FF5500]/25"
+                  }`}
                 >
-                  <Play className="w-3.5 h-3.5 fill-current" />
-                  {positionMs > 0 ? t("lib.continueListening") : t("search.listen")}
+                  {isThisBuffering ? (
+                    <>
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      <span>{lang === "tr" ? "Yükleniyor..." : "Loading..."}</span>
+                    </>
+                  ) : isThisPlaying ? (
+                    <>
+                      <Pause className="w-3.5 h-3.5 fill-current" />
+                      <span>{lang === "tr" ? "Dinleniyor · Duraklat" : "Playing · Pause"}</span>
+                    </>
+                  ) : (
+                    <>
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      <span>
+                        {positionMs > 0 || isThisBook
+                          ? t("lib.continueListening")
+                          : t("search.listen")}
+                      </span>
+                    </>
+                  )}
                 </button>
               )}
 
@@ -366,6 +439,13 @@ export default function BookDetailModal({
                 <a
                   href={`/api/ebook/${encodeURIComponent(bookId)}/download?ebookId=${detail?.ebookId || shelfBook?.ebookId || ""}`}
                   download
+                  onClick={() =>
+                    window.dispatchEvent(
+                      new CustomEvent("storytel-web-download", {
+                        detail: { title: title || `Kitap ${bookId}`, format: "EPUB" },
+                      }),
+                    )
+                  }
                   className="px-3.5 py-2.5 rounded-full text-xs font-semibold st-surface border st-border st-ink hover:border-emerald-500 hover:text-emerald-500 flex items-center gap-1.5 transition cursor-pointer"
                   title="EPUB e-kitap dosyasını bilgisayarına indir"
                 >
@@ -504,6 +584,11 @@ export default function BookDetailModal({
                 label: `${t("detail.tabBookmarks")} (${detail?.bookmarks.length ?? 0})`,
                 icon: Bookmark,
               },
+              {
+                id: "notes",
+                label: `${lang === "tr" ? "Notlar" : "Notes"} (${notesCount})`,
+                icon: StickyNote,
+              },
             ] as const
           ).map((tabItem) => (
             <button
@@ -531,6 +616,12 @@ export default function BookDetailModal({
             <div className="text-sm st-ink leading-relaxed whitespace-pre-line">
               {detail?.description || "Bu kitap için açıklama bilgisi bulunamadı."}
             </div>
+          ) : tab === "notes" ? (
+            <BookNotesPanel
+              bookId={bookId}
+              bookTitle={title}
+              onJumpToTime={(sec) => void handlePlay(sec)}
+            />
           ) : tab === "chapters" ? (
             <div className="space-y-1.5">
               {!detail?.chapters.length ? (

@@ -18,6 +18,7 @@ import {
   Play,
   RotateCcw,
   RotateCw,
+  StickyNote,
   Trash2,
   Volume2,
   VolumeX,
@@ -28,6 +29,7 @@ import { usePreferences } from "./PreferencesContext";
 import { formatTime } from "@/lib/format";
 import type { AmbienceSound } from "@/lib/ambience";
 import BookVocabPanel from "./BookVocabPanel";
+import BookNotesPanel from "./BookNotesPanel";
 import { useFloatingMiniPlayer } from "./MiniPlayerWindow";
 
 interface PlayerBarProps {
@@ -88,29 +90,36 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
 
   const [expanded, setExpanded] = useState(false);
   const [openSheet, setOpenSheet] = useState<
-    "none" | "speed" | "sleep" | "ambience" | "chapters" | "bookmarks" | "vocab"
+    "none" | "speed" | "sleep" | "ambience" | "chapters" | "bookmarks" | "vocab" | "notes"
   >("none");
   const [bookmarkNote, setBookmarkNote] = useState("");
   const [savingBookmark, setSavingBookmark] = useState(false);
   const [bookVocabCount, setBookVocabCount] = useState<number>(0);
+  const [bookNotesCount, setBookNotesCount] = useState<number>(0);
 
   useEffect(() => {
     if (!currentBook?.id) {
       setBookVocabCount(0);
+      setBookNotesCount(0);
       return;
     }
 
     let isMounted = true;
     const fetchCount = async () => {
       try {
-        const res = await fetch(
-          `/api/vocabulary?bookId=${encodeURIComponent(currentBook.id)}`,
-        );
-        if (res.ok && isMounted) {
-          const data = await res.json();
+        const [vRes, nRes] = await Promise.all([
+          fetch(`/api/vocabulary?bookId=${encodeURIComponent(currentBook.id)}`),
+          fetch(`/api/notes?bookId=${encodeURIComponent(currentBook.id)}`),
+        ]);
+        if (vRes.ok && isMounted) {
+          const data = await vRes.json();
           setBookVocabCount(
             data.total ?? (Array.isArray(data.words) ? data.words.length : 0),
           );
+        }
+        if (nRes.ok && isMounted) {
+          const nData = await nRes.json();
+          setBookNotesCount(Array.isArray(nData.notes) ? nData.notes.length : 0);
         }
       } catch {
         // ignore
@@ -127,10 +136,12 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
     };
 
     window.addEventListener("vocab-updated", handleUpdate);
+    window.addEventListener("notes-updated", handleUpdate);
     window.addEventListener("profile-switched", fetchCount);
     return () => {
       isMounted = false;
       window.removeEventListener("vocab-updated", handleUpdate);
+      window.removeEventListener("notes-updated", handleUpdate);
       window.removeEventListener("profile-switched", fetchCount);
     };
   }, [currentBook?.id]);
@@ -142,37 +153,44 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
 
   if (isElectronApp && isElectronMini) {
     return (
-      <div className="fixed inset-0 z-50 st-bg flex flex-col justify-between p-3.5 select-none">
-        <div className="flex items-center gap-3 min-w-0">
-          {currentBook.coverUrl ? (
-            <img
-              src={currentBook.coverUrl}
-              alt={currentBook.title}
-              className="w-11 h-11 rounded-xl object-cover shrink-0 shadow"
-            />
-          ) : (
-            <div className="w-11 h-11 rounded-xl st-surface-alt shrink-0" />
-          )}
-          <div className="min-w-0 flex-1">
-            <div className="text-xs font-bold st-ink truncate">{currentBook.title}</div>
-            <div className="text-[11px] st-muted truncate">
-              {activeChapter?.title || currentBook.authors}
-              {ambienceSound !== "off" ? ` · ${ambienceSound}` : ""}
-            </div>
-          </div>
+      <div className="fixed inset-0 z-50 st-surface flex flex-col justify-between p-4 select-none">
+        {/* Top bar: Restore icon on left (like Windows Clock PiP) */}
+        <div className="flex items-center justify-between gap-2">
           <button
             type="button"
             onClick={() => void toggleElectronMini()}
-            title={lang === "tr" ? "Normal Pencereye Dön" : "Restore Window"}
-            className="p-1.5 rounded-full st-surface border st-border st-muted hover:text-[#FF5500] transition cursor-pointer shrink-0"
+            title={lang === "tr" ? "Normal Pencereye Dön" : "Restore Full Window"}
+            className="p-1.5 rounded-lg st-bg border st-border st-ink hover:text-[#FF5500] transition cursor-pointer shrink-0"
           >
-            <Maximize2 className="w-3.5 h-3.5" />
+            <Maximize2 className="w-4 h-4" />
           </button>
+          <div className="min-w-0 flex-1 text-right">
+            <div className="text-xs font-bold st-ink truncate">{currentBook.title}</div>
+            <div className="text-[10px] st-muted truncate">
+              {activeChapter?.title || currentBook.authors}
+            </div>
+          </div>
+          {currentBook.coverUrl && (
+            <img
+              src={currentBook.coverUrl}
+              alt={currentBook.title}
+              className="w-8 h-8 rounded-lg object-cover shrink-0 shadow-sm"
+            />
+          )}
         </div>
 
-        <div className="space-y-1">
+        {/* Center crisp timer + scrubber */}
+        <div className="space-y-1.5 my-auto py-1">
+          <div className="flex items-baseline justify-between font-mono tabular-nums">
+            <span className="text-xl font-bold st-ink tracking-tight">
+              {formatTime(currentTime)}
+            </span>
+            <span className="text-xs st-muted">
+              -{formatTime(Math.max(0, duration - currentTime))}
+            </span>
+          </div>
           <div className="relative flex items-center h-3">
-            <div className="w-full h-1 st-surface-alt rounded-full overflow-hidden">
+            <div className="w-full h-1.5 st-surface-alt rounded-full overflow-hidden">
               <div
                 className="h-full bg-[#FF5500] rounded-full"
                 style={{ width: `${progressPct}%` }}
@@ -188,17 +206,14 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
               className="absolute inset-0 w-full opacity-0 cursor-pointer"
             />
           </div>
-          <div className="flex justify-between text-[10px] font-mono st-muted tabular-nums">
-            <span>{formatTime(currentTime)}</span>
-            <span>-{formatTime(Math.max(0, duration - currentTime))}</span>
-          </div>
         </div>
 
-        <div className="flex items-center justify-center gap-6">
+        {/* Bottom centered widget controls */}
+        <div className="flex items-center justify-center gap-5">
           <button
             type="button"
             onClick={() => skip(-15)}
-            className="p-1.5 st-ink hover:text-[#FF5500] transition relative cursor-pointer"
+            className="w-9 h-9 rounded-full st-bg border st-border st-ink hover:text-[#FF5500] transition flex items-center justify-center cursor-pointer"
             title="15 sn geri"
           >
             <RotateCcw className="w-4 h-4" />
@@ -206,20 +221,20 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
           <button
             type="button"
             onClick={togglePlay}
-            className="w-9 h-9 rounded-full st-accent-bg text-white flex items-center justify-center shadow-md shadow-[#FF5500]/30 cursor-pointer"
+            className="w-11 h-11 rounded-full st-accent-bg text-white flex items-center justify-center shadow-lg shadow-[#FF5500]/30 hover:scale-105 transition cursor-pointer"
           >
             {isBuffering ? (
-              <Loader2 className="w-4 h-4 animate-spin" />
+              <Loader2 className="w-5 h-5 animate-spin" />
             ) : isPlaying ? (
-              <Pause className="w-4 h-4 fill-current" />
+              <Pause className="w-5 h-5 fill-current" />
             ) : (
-              <Play className="w-4 h-4 fill-current ml-0.5" />
+              <Play className="w-5 h-5 fill-current ml-0.5" />
             )}
           </button>
           <button
             type="button"
             onClick={() => skip(15)}
-            className="p-1.5 st-ink hover:text-[#FF5500] transition relative cursor-pointer"
+            className="w-9 h-9 rounded-full st-bg border st-border st-ink hover:text-[#FF5500] transition flex items-center justify-center cursor-pointer"
             title="15 sn ileri"
           >
             <RotateCw className="w-4 h-4" />
@@ -240,13 +255,32 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
   };
 
   const toggleSheet = (
-    name: "speed" | "sleep" | "ambience" | "chapters" | "bookmarks" | "vocab",
+    name: "speed" | "sleep" | "ambience" | "chapters" | "bookmarks" | "vocab" | "notes",
   ) => {
     setOpenSheet((prev) => (prev === name ? "none" : name));
   };
 
   const renderUtilitySheet = () => {
     if (openSheet === "none") return null;
+
+    if (openSheet === "notes") {
+      return (
+        <div
+          className={`z-50 ${
+            expanded
+              ? "fixed bottom-24 left-1/2 -translate-x-1/2"
+              : "absolute bottom-full right-4 mb-3"
+          }`}
+        >
+          <BookNotesPanel
+            bookId={currentBook.id}
+            bookTitle={currentBook.title}
+            onClose={() => setOpenSheet("none")}
+            isDrawer
+          />
+        </div>
+      );
+    }
 
     if (openSheet === "vocab") {
       return (
@@ -691,8 +725,8 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
         </div>
 
         {/* Classic Storytel Bottom Bar */}
-        <div className="relative z-10 max-w-xl w-full mx-auto px-6 pb-8 pt-4">
-          <div className="grid grid-cols-6 gap-1.5 st-surface border st-border rounded-full p-2 shadow-lg">
+        <div className="relative z-10 max-w-2xl w-full mx-auto px-6 pb-8 pt-4">
+          <div className="grid grid-cols-7 gap-1 st-surface border st-border rounded-full p-2 shadow-lg">
             <button
               type="button"
               onClick={() => toggleSheet("speed")}
@@ -758,6 +792,25 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
             >
               <CloudRain className="w-4 h-4" />
               <span>{lang === "tr" ? "Ambiyans" : "Ambience"}</span>
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleSheet("notes")}
+              className={`py-2 rounded-full flex flex-col items-center gap-0.5 text-[11px] font-semibold transition cursor-pointer relative ${
+                openSheet === "notes"
+                  ? "text-[#FF5500]"
+                  : "st-muted hover:text-[#FF5500]"
+              }`}
+            >
+              <div className="relative">
+                <StickyNote className="w-4 h-4" />
+                {bookNotesCount > 0 && (
+                  <span className="absolute -top-1.5 -right-2 px-1 min-w-[14px] h-3.5 rounded-full bg-[#FF5500] text-white text-[9px] font-black flex items-center justify-center">
+                    {bookNotesCount}
+                  </span>
+                )}
+              </div>
+              <span>{lang === "tr" ? "Notlar" : "Notes"}</span>
             </button>
             <button
               type="button"
@@ -942,6 +995,24 @@ export default function PlayerBar({ onOpenBookDetail }: PlayerBarProps) {
             title="Yer İmleri"
           >
             <Bookmark className="w-4 h-4" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => toggleSheet("notes")}
+            className={`p-2 rounded-full transition cursor-pointer relative ${
+              openSheet === "notes"
+                ? "st-accent-soft text-[#FF5500]"
+                : "st-muted hover:text-[#FF5500]"
+            }`}
+            title={lang === "tr" ? `Kitap Notları (${bookNotesCount})` : `Book Notes (${bookNotesCount})`}
+          >
+            <StickyNote className="w-4 h-4" />
+            {bookNotesCount > 0 && (
+              <span className="absolute top-0.5 right-0.5 px-1 min-w-[14px] h-3.5 rounded-full bg-[#FF5500] text-white text-[9px] font-black flex items-center justify-center shadow-sm">
+                {bookNotesCount}
+              </span>
+            )}
           </button>
 
           <button

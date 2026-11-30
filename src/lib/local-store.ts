@@ -5,6 +5,7 @@ import { DATA_DIR, ensureDataDirs } from "./paths";
 import { getActiveProfile, getProfileDir } from "./profiles";
 import type {
   BookHighlight,
+  BookNote,
   CustomCollection,
   HighlightColor,
   ListeningStats,
@@ -71,6 +72,12 @@ function getScopedHighlightsPath(profileId?: string): string {
   const pid = profileId || getActiveProfile().id;
   const dir = getProfileDir(pid);
   return path.join(dir, "highlights.json");
+}
+
+function getScopedNotesPath(profileId?: string): string {
+  const pid = profileId || getActiveProfile().id;
+  const dir = getProfileDir(pid);
+  return path.join(dir, "notes.json");
 }
 
 function readJson<T>(filePath: string, fallback: T): T {
@@ -460,6 +467,73 @@ export function deleteHighlight(id: string, profileId?: string): boolean {
   const p = getScopedHighlightsPath(profileId);
   const list = getHighlights(undefined, profileId);
   const next = list.filter((h) => h.id !== id);
+  if (next.length === list.length) return false;
+  writeJson(p, next);
+  return true;
+}
+
+// --- Per-Book Notes (with optional audiobook timestamp) ---
+
+export function getBookNotes(bookId?: string, profileId?: string): BookNote[] {
+  const p = getScopedNotesPath(profileId);
+  const list = readJson<BookNote[]>(p, []);
+  const arr = Array.isArray(list) ? list : [];
+  return bookId ? arr.filter((n) => n.bookId === bookId) : arr;
+}
+
+export function addBookNote(
+  input: {
+    bookId: string;
+    bookTitle?: string;
+    content: string;
+    positionSec?: number;
+    chapterTitle?: string;
+  },
+  profileId?: string,
+): BookNote {
+  const p = getScopedNotesPath(profileId);
+  const list = getBookNotes(undefined, profileId);
+  const now = new Date().toISOString();
+  const entry: BookNote = {
+    id: crypto.randomUUID(),
+    bookId: input.bookId,
+    bookTitle: input.bookTitle,
+    content: input.content.trim(),
+    positionSec:
+      typeof input.positionSec === "number" && Number.isFinite(input.positionSec) && input.positionSec >= 0
+        ? Math.floor(input.positionSec)
+        : undefined,
+    chapterTitle: input.chapterTitle?.trim() || undefined,
+    createdAt: now,
+    updatedAt: now,
+  };
+  list.unshift(entry);
+  writeJson(p, list);
+  return entry;
+}
+
+export function updateBookNote(
+  id: string,
+  content: string,
+  profileId?: string,
+): BookNote | null {
+  const p = getScopedNotesPath(profileId);
+  const list = getBookNotes(undefined, profileId);
+  const idx = list.findIndex((n) => n.id === id);
+  if (idx < 0) return null;
+  list[idx] = {
+    ...list[idx],
+    content: content.trim(),
+    updatedAt: new Date().toISOString(),
+  };
+  writeJson(p, list);
+  return list[idx];
+}
+
+export function deleteBookNote(id: string, profileId?: string): boolean {
+  const p = getScopedNotesPath(profileId);
+  const list = getBookNotes(undefined, profileId);
+  const next = list.filter((n) => n.id !== id);
   if (next.length === list.length) return false;
   writeJson(p, next);
   return true;

@@ -10,6 +10,10 @@ contextBridge.exposeInMainWorld("storytelDesktop", {
   downloadUpdate: () => ipcRenderer.invoke("desktop:download-update"),
   installUpdate: () => ipcRenderer.invoke("desktop:install-update"),
   getUpdateStatus: () => ipcRenderer.invoke("desktop:get-update-status"),
+  getDesktopDownloads: () => ipcRenderer.invoke("desktop:get-downloads"),
+  clearDesktopDownloads: () => ipcRenderer.invoke("desktop:clear-downloads"),
+  showItemInFolder: (filePath) => ipcRenderer.invoke("desktop:show-in-folder", filePath),
+  openPath: (filePath) => ipcRenderer.invoke("desktop:open-path", filePath),
   onMiniModeChange: (callback) => {
     const handler = (_event, isMini) => callback(Boolean(isMini));
     ipcRenderer.on("desktop:mini-mode-changed", handler);
@@ -24,5 +28,10 @@ contextBridge.exposeInMainWorld("storytelDesktop", {
     const handler = (_event, status) => callback(status);
     ipcRenderer.on("desktop:update-status", handler);
     return () => ipcRenderer.removeListener("desktop:update-status", handler);
+  },
+  onDownloadUpdated: (callback) => {
+    const handler = (_event, item) => callback(item);
+    ipcRenderer.on("desktop:download-updated", handler);
+    return () => ipcRenderer.removeListener("desktop:download-updated", handler);
   },
 });

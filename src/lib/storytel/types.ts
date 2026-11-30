@@ -95,6 +95,7 @@ export interface DownloadEntry {
   bookId: string;
   title: string;
   fileName: string;
+  filePath?: string;
   bytes: number;
   downloadedAt: string;
 }
@@ -153,6 +154,17 @@ export interface BookHighlight {
   note?: string;
   color: HighlightColor;
   createdAt: string;
+}
+
+export interface BookNote {
+  id: string;
+  bookId: string;
+  bookTitle?: string;
+  content: string;
+  positionSec?: number;
+  chapterTitle?: string;
+  createdAt: string;
+  updatedAt: string;
 }
 
 export interface LocalAudiobook {

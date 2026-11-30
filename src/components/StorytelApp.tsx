@@ -37,6 +37,7 @@ import SearchView from "./SearchView";
 import VocabularyView from "./VocabularyView";
 import { DownloadsView, StatsView } from "./StatsAndDownloadsView";
 import UpdateBanner from "./UpdateBanner";
+import DownloadToast from "./DownloadToast";
 import { formatDurationMs } from "@/lib/format";
 
 type ActiveNav =
@@ -1229,6 +1230,9 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
 
       {/* Desktop Auto-Update Banner */}
       <UpdateBanner />
+
+      {/* Live Desktop / Web File Download Toast */}
+      <DownloadToast />
 
       {/* Toast */}
       {toast && (

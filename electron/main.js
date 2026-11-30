@@ -17,6 +17,8 @@ let isMiniMode = false;
 let savedNormalBounds = null;
 let playerState = { isPlaying: false, title: "" };
 let updateState = { status: "idle", version: "", percent: 0 };
+let desktopDownloads = [];
+let downloadTrackingReady = false;
 let serverProcess = null;
 const PORT = 38421;
 const SERVER_URL = `http://127.0.0.1:${PORT}`;
@@ -104,6 +106,7 @@ function createMainWindow() {
   });
 
   mainWindow.loadURL(SERVER_URL);
+  setupDownloadTracking(mainWindow.webContents.session);
 
   // Open external links in default system browser
   mainWindow.webContents.setWindowOpenHandler(({ url }) => {
@@ -147,8 +150,8 @@ function setMiniMode(enable) {
   if (next) {
     savedNormalBounds = mainWindow.getBounds();
     isMiniMode = true;
-    mainWindow.setMinimumSize(340, 140);
-    mainWindow.setSize(400, 164, true);
+    mainWindow.setMinimumSize(250, 175);
+    mainWindow.setSize(300, 220, true);
     mainWindow.setAlwaysOnTop(true, "floating");
     mainWindow.show();
     mainWindow.focus();
@@ -359,6 +362,149 @@ ipcMain.handle("desktop:install-update", () => {
   return true;
 });
 ipcMain.handle("desktop:get-update-status", () => updateState);
+
+function getDownloadsHistoryPath() {
+  return path.join(app.getPath("userData"), "desktop-downloads.json");
+}
+
+function loadDownloadsHistory() {
+  try {
+    const raw = fs.readFileSync(getDownloadsHistoryPath(), "utf8");
+    const parsed = JSON.parse(raw);
+    if (Array.isArray(parsed)) {
+      desktopDownloads = parsed.slice(0, 50);
+    }
+  } catch {
+    desktopDownloads = [];
+  }
+}
+
+function saveDownloadsHistory() {
+  try {
+    fs.writeFileSync(
+      getDownloadsHistoryPath(),
+      JSON.stringify(desktopDownloads.slice(0, 50), null, 2),
+      "utf8",
+    );
+  } catch {}
+}
+
+function getUniqueDownloadPath(dir, fileName) {
+  const safeName = (fileName || "download").replace(/[<>:"/\\|?*\x00-\x1f]/g, "_");
+  const parsed = path.parse(safeName);
+  let candidate = path.join(dir, safeName);
+  let counter = 1;
+  while (fs.existsSync(candidate)) {
+    candidate = path.join(dir, `${parsed.name} (${counter})${parsed.ext}`);
+    counter++;
+  }
+  return candidate;
+}
+
+function upsertDesktopDownload(entry) {
+  const idx = desktopDownloads.findIndex((d) => d.id === entry.id);
+  if (idx >= 0) {
+    desktopDownloads[idx] = entry;
+  } else {
+    desktopDownloads.unshift(entry);
+    if (desktopDownloads.length > 50) desktopDownloads.length = 50;
+  }
+  if (mainWindow && !mainWindow.isDestroyed()) {
+    mainWindow.webContents.send("desktop:download-updated", entry);
+  }
+}
+
+function setupDownloadTracking(ses) {
+  if (downloadTrackingReady || !ses) return;
+  downloadTrackingReady = true;
+  loadDownloadsHistory();
+
+  ses.on("will-download", (_event, item) => {
+    const downloadsDir = app.getPath("downloads");
+    const fileName = item.getFilename() || "storytel-file";
+    const savePath = getUniqueDownloadPath(downloadsDir, fileName);
+    item.setSavePath(savePath);
+
+    const id = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const baseEntry = {
+      id,
+      fileName: path.basename(savePath),
+      savePath,
+      totalBytes: item.getTotalBytes() || 0,
+      receivedBytes: 0,
+      percent: 0,
+      state: "downloading",
+      startedAt: new Date().toISOString(),
+    };
+    upsertDesktopDownload({ ...baseEntry });
+
+    let lastEmit = 0;
+    item.on("updated", (_ev, state) => {
+      const total = item.getTotalBytes() || 0;
+      const received = item.getReceivedBytes() || 0;
+      const percent = total > 0 ? Math.min(100, Math.round((received / total) * 100)) : 0;
+      const now = Date.now();
+      if (now - lastEmit < 250 && state === "progressing") return;
+      lastEmit = now;
+
+      upsertDesktopDownload({
+        ...baseEntry,
+        totalBytes: total,
+        receivedBytes: received,
+        percent,
+        state: state === "interrupted" ? "failed" : "downloading",
+      });
+    });
+
+    item.once("done", (_ev, state) => {
+      const total = item.getTotalBytes() || item.getReceivedBytes() || 0;
+      const received = item.getReceivedBytes() || total;
+      const finalEntry = {
+        ...baseEntry,
+        totalBytes: total,
+        receivedBytes: received,
+        percent: state === "completed" ? 100 : total > 0 ? Math.round((received / total) * 100) : 0,
+        state:
+          state === "completed"
+            ? "completed"
+            : state === "cancelled"
+              ? "cancelled"
+              : "failed",
+        completedAt: new Date().toISOString(),
+      };
+      upsertDesktopDownload(finalEntry);
+      saveDownloadsHistory();
+    });
+  });
+}
+
+ipcMain.handle("desktop:get-downloads", () => desktopDownloads);
+ipcMain.handle("desktop:clear-downloads", () => {
+  desktopDownloads = desktopDownloads.filter((d) => d.state === "downloading");
+  saveDownloadsHistory();
+  return desktopDownloads;
+});
+ipcMain.handle("desktop:show-in-folder", (_e, filePath) => {
+  if (typeof filePath === "string" && filePath) {
+    if (fs.existsSync(filePath)) {
+      shell.showItemInFolder(filePath);
+      return true;
+    }
+    const dir = path.dirname(filePath);
+    if (fs.existsSync(dir)) {
+      void shell.openPath(dir);
+      return true;
+    }
+  }
+  return false;
+});
+ipcMain.handle("desktop:open-path", async (_e, filePath) => {
+  if (typeof filePath === "string" && fs.existsSync(filePath)) {
+    const err = await shell.openPath(filePath);
+    return !err;
+  }
+  return false;
+});
 
 const gotTheLock = app.requestSingleInstanceLock();
 

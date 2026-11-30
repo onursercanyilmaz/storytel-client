@@ -59,6 +59,7 @@ export function listDownloads(): {
   files: DownloadEntry[];
   active: ActiveDownload[];
   totalBytes: number;
+  downloadsDir: string;
 } {
   ensureDataDirs();
   const files: DownloadEntry[] = [];
@@ -80,6 +81,7 @@ export function listDownloads(): {
         bookId,
         title: title || `Kitap ${bookId}`,
         fileName: name,
+        filePath: full,
         bytes: stat.size,
         downloadedAt: stat.mtime.toISOString(),
       });
@@ -94,7 +96,7 @@ export function listDownloads(): {
   );
 
   const active = Array.from(getActiveMap().values()).map((a) => a.state);
-  return { files, active, totalBytes };
+  return { files, active, totalBytes, downloadsDir: DOWNLOADS_DIR };
 }
 
 export function getDownloadStatus(bookId: string): {

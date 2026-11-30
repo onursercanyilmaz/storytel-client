@@ -23,6 +23,18 @@ export interface DesktopUpdateState {
   error?: string;
 }
 
+export interface DesktopDownloadItem {
+  id: string;
+  fileName: string;
+  savePath: string;
+  totalBytes: number;
+  receivedBytes: number;
+  percent: number;
+  state: "downloading" | "completed" | "failed" | "cancelled";
+  startedAt: string;
+  completedAt?: string;
+}
+
 export interface StorytelDesktopBridge {
   isElectron?: boolean;
   toggleMiniMode?: () => Promise<boolean>;
@@ -33,9 +45,14 @@ export interface StorytelDesktopBridge {
   downloadUpdate?: () => Promise<boolean>;
   installUpdate?: () => Promise<boolean>;
   getUpdateStatus?: () => Promise<DesktopUpdateState>;
+  getDesktopDownloads?: () => Promise<DesktopDownloadItem[]>;
+  clearDesktopDownloads?: () => Promise<DesktopDownloadItem[]>;
+  showItemInFolder?: (filePath: string) => Promise<boolean>;
+  openPath?: (filePath: string) => Promise<boolean>;
   onMiniModeChange?: (cb: (isMini: boolean) => void) => () => void;
   onTrayCommand?: (cb: (cmd: "toggle-play" | "skip-back" | "skip-forward") => void) => () => void;
   onUpdateStatus?: (cb: (state: DesktopUpdateState) => void) => () => void;
+  onDownloadUpdated?: (cb: (item: DesktopDownloadItem) => void) => () => void;
 }
 
 declare global {

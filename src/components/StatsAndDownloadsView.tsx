@@ -4,9 +4,13 @@ import React, { useEffect, useRef, useState } from "react";
 import {
   Award,
   BarChart3,
+  CheckCircle2,
   Clock,
   Download,
+  ExternalLink,
+  FileText,
   Flame,
+  FolderOpen,
   HardDrive,
   Loader2,
   Music,
@@ -14,6 +18,7 @@ import {
   Target,
   Trash2,
   Upload,
+  XCircle,
 } from "lucide-react";
 import type {
   ActiveDownload,
@@ -24,7 +29,7 @@ import type {
 } from "@/lib/storytel/types";
 import type { StreakAndBadges } from "@/lib/srs";
 import { formatBytes, formatDurationMs } from "@/lib/format";
-import { toPlayingBook, usePlayer } from "./PlayerContext";
+import { type DesktopDownloadItem, toPlayingBook, usePlayer } from "./PlayerContext";
 
 export function DownloadsView({
   books,
@@ -33,10 +38,12 @@ export function DownloadsView({
   books: BookshelfBook[];
   onChanged: () => void;
 }) {
-  const { playBook } = usePlayer();
+  const { playBook, isElectronApp } = usePlayer();
   const [files, setFiles] = useState<DownloadEntry[]>([]);
   const [active, setActive] = useState<ActiveDownload[]>([]);
   const [totalBytes, setTotalBytes] = useState(0);
+  const [downloadsDir, setDownloadsDir] = useState("");
+  const [fileDownloads, setFileDownloads] = useState<DesktopDownloadItem[]>([]);
   const [localBooks, setLocalBooks] = useState<LocalAudiobook[]>([]);
   const [uploadingLocal, setUploadingLocal] = useState(false);
   const localInputRef = useRef<HTMLInputElement | null>(null);
@@ -53,6 +60,7 @@ export function DownloadsView({
         setFiles(data.files || []);
         setActive(data.active || []);
         setTotalBytes(data.totalBytes || 0);
+        if (data.downloadsDir) setDownloadsDir(data.downloadsDir);
       }
       if (locRes.ok) {
         const lData = await locRes.json();
@@ -86,7 +94,40 @@ export function DownloadsView({
   useEffect(() => {
     void load();
     const interval = setInterval(() => void load(), 2500);
-    return () => clearInterval(interval);
+
+    const bridge = typeof window !== "undefined" ? window.storytelDesktop : undefined;
+    const loadFileDownloads = () => {
+      if (bridge?.getDesktopDownloads) {
+        void bridge.getDesktopDownloads().then((list) => {
+          if (Array.isArray(list)) setFileDownloads(list);
+        }).catch(() => {});
+      } else {
+        try {
+          const raw = JSON.parse(localStorage.getItem("st_web_downloads") || "[]");
+          if (Array.isArray(raw)) setFileDownloads(raw);
+        } catch {}
+      }
+    };
+
+    loadFileDownloads();
+    const unsubDl = bridge?.onDownloadUpdated?.((next) => {
+      setFileDownloads((prev) => {
+        const idx = prev.findIndex((d) => d.id === next.id);
+        if (idx >= 0) {
+          const copy = [...prev];
+          copy[idx] = next;
+          return copy;
+        }
+        return [next, ...prev].slice(0, 50);
+      });
+    });
+    window.addEventListener("web-downloads-updated", loadFileDownloads);
+
+    return () => {
+      clearInterval(interval);
+      unsubDl?.();
+      window.removeEventListener("web-downloads-updated", loadFileDownloads);
+    };
   }, []);
 
   const handleDelete = async (bookId: string) => {
@@ -107,19 +148,134 @@ export function DownloadsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center justify-between p-5 rounded-3xl st-surface border st-border shadow-sm">
-        <div className="flex items-center gap-3.5">
-          <div className="w-11 h-11 rounded-2xl st-accent-soft text-[#FF5500] flex items-center justify-center">
+      <div className="flex flex-wrap items-center justify-between gap-3 p-5 rounded-3xl st-surface border st-border shadow-sm">
+        <div className="flex items-center gap-3.5 min-w-0">
+          <div className="w-11 h-11 rounded-2xl st-accent-soft text-[#FF5500] flex items-center justify-center shrink-0">
             <HardDrive className="w-5 h-5" />
           </div>
-          <div>
+          <div className="min-w-0">
             <div className="text-sm font-bold st-ink">Çevrimdışı Depolama</div>
             <div className="text-xs st-muted">
               {files.length} kitap indirildi · Toplam {formatBytes(totalBytes)}
             </div>
+            {downloadsDir && (
+              <div className="text-[11px] st-muted font-mono truncate mt-0.5" title={downloadsDir}>
+                Konum: {downloadsDir}
+              </div>
+            )}
           </div>
         </div>
+        {isElectronApp && downloadsDir && (
+          <button
+            type="button"
+            onClick={() => void window.storytelDesktop?.showItemInFolder?.(downloadsDir)}
+            className="px-3.5 py-2 rounded-full st-surface-alt text-xs font-semibold st-ink hover:text-[#FF5500] flex items-center gap-1.5 cursor-pointer shrink-0"
+          >
+            <FolderOpen className="w-4 h-4" />
+            <span>Klasörü Aç</span>
+          </button>
+        )}
       </div>
+
+      {/* Desktop / Browser File Downloads (EPUB, MP3, PDF) */}
+      {fileDownloads.length > 0 && (
+        <div className="space-y-2.5">
+          <div className="flex items-center justify-between">
+            <h3 className="text-xs font-bold uppercase tracking-wider st-muted">
+              Dosya İndirmeleri (EPUB / MP3 / PDF)
+            </h3>
+            <button
+              type="button"
+              onClick={async () => {
+                if (window.storytelDesktop?.clearDesktopDownloads) {
+                  const remaining = await window.storytelDesktop.clearDesktopDownloads();
+                  setFileDownloads(remaining || []);
+                } else {
+                  localStorage.removeItem("st_web_downloads");
+                  setFileDownloads([]);
+                }
+              }}
+              className="text-xs st-muted hover:text-[#FF5500] font-semibold cursor-pointer"
+            >
+              Geçmişi Temizle
+            </button>
+          </div>
+          <div className="space-y-2">
+            {fileDownloads.map((item) => (
+              <div
+                key={item.id}
+                className="p-4 rounded-2xl st-surface border st-border flex flex-wrap items-center justify-between gap-3 shadow-sm"
+              >
+                <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div
+                    className={`w-10 h-10 rounded-xl flex items-center justify-center shrink-0 ${
+                      item.state === "completed"
+                        ? "bg-emerald-500/15 text-emerald-500"
+                        : item.state === "failed" || item.state === "cancelled"
+                          ? "bg-red-500/15 text-red-500"
+                          : "st-accent-soft text-[#FF5500]"
+                    }`}
+                  >
+                    {item.state === "completed" ? (
+                      <CheckCircle2 className="w-5 h-5" />
+                    ) : item.state === "failed" || item.state === "cancelled" ? (
+                      <XCircle className="w-5 h-5" />
+                    ) : (
+                      <FileText className="w-5 h-5" />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <div className="text-sm font-bold st-ink truncate">{item.fileName}</div>
+                    <div className="text-xs st-muted flex flex-wrap items-center gap-2">
+                      <span>
+                        {item.state === "downloading"
+                          ? `İndiriliyor %${item.percent} (${formatBytes(item.receivedBytes)} / ${item.totalBytes > 0 ? formatBytes(item.totalBytes) : "..."})`
+                          : item.state === "completed"
+                            ? `Başarılı${item.totalBytes > 0 ? ` · ${formatBytes(item.totalBytes)}` : ""}`
+                            : "Başarısız / İptal edildi"}
+                      </span>
+                    </div>
+                    {item.savePath && (
+                      <div className="text-[11px] st-muted font-mono truncate mt-0.5" title={item.savePath}>
+                        {item.savePath}
+                      </div>
+                    )}
+                    {item.state === "downloading" && (
+                      <div className="h-1.5 st-surface-alt rounded-full overflow-hidden mt-2">
+                        <div
+                          className="h-full bg-[#FF5500] transition-all"
+                          style={{ width: `${item.percent}%` }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                </div>
+
+                {isElectronApp && item.state === "completed" && item.savePath && (
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => void window.storytelDesktop?.showItemInFolder?.(item.savePath)}
+                      className="px-3 py-1.5 rounded-full st-surface-alt text-xs font-semibold st-ink hover:text-[#FF5500] flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Klasörde Göster</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => void window.storytelDesktop?.openPath?.(item.savePath)}
+                      className="px-3 py-1.5 rounded-full st-accent-bg text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Aç</span>
+                    </button>
+                  </div>
+                )}
+              </div>
+            ))}
+          </div>
+        </div>
+      )}
 
       {active.length > 0 && (
         <div className="space-y-2.5">
@@ -197,10 +353,25 @@ export function DownloadsView({
                     <div className="text-xs st-muted">
                       {formatBytes(f.bytes)} · Çevrimdışı Hazır
                     </div>
+                    {f.filePath && (
+                      <div className="text-[10px] st-muted font-mono truncate mt-0.5" title={f.filePath}>
+                        {f.filePath}
+                      </div>
+                    )}
                   </div>
                 </div>
 
                 <div className="flex items-center gap-2 shrink-0">
+                  {isElectronApp && f.filePath && (
+                    <button
+                      type="button"
+                      onClick={() => void window.storytelDesktop?.showItemInFolder?.(f.filePath!)}
+                      className="p-2 rounded-full st-bg border st-border st-muted hover:text-[#FF5500] transition cursor-pointer"
+                      title="Klasörde göster"
+                    >
+                      <FolderOpen className="w-4 h-4" />
+                    </button>
+                  )}
                   <button
                     type="button"
                     onClick={() =>
