@@ -8,11 +8,12 @@ export async function GET(request: Request) {
   try {
     const { searchParams } = new URL(request.url);
     const q = (searchParams.get("q") || "").trim();
+    const pageToken = searchParams.get("pageToken");
     if (!q) {
-      return NextResponse.json({ results: [] });
+      return NextResponse.json({ results: [], nextPageToken: null });
     }
-    const results = await auth.client.searchCatalog(q);
-    return NextResponse.json({ results });
+    const page = await auth.client.searchCatalogPage(q, pageToken);
+    return NextResponse.json(page);
   } catch (err) {
     return handleApiError(err);
   }

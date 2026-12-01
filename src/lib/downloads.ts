@@ -1,9 +1,18 @@
 import fs from "fs";
 import path from "path";
-import { DOWNLOADS_DIR, ensureDataDirs } from "./paths";
+import {
+  ensureDriveFolder,
+  ensureDriveSubfolder,
+  findDriveFile,
+  getDriveStatus,
+  getValidDriveAccessToken,
+  uploadStreamToDrive,
+} from "./gdrive";
+import { DATA_DIR, DOWNLOADS_DIR, ensureDataDirs } from "./paths";
 import type { StorytelClient } from "./storytel/client";
 import type {
   ActiveDownload,
+  DownloadDestination,
   DownloadEntry,
   DownloadFormat,
 } from "./storytel/types";
@@ -18,6 +27,7 @@ export interface BulkQueueBookInput {
   title: string;
   abookId?: string | null;
   ebookId?: string | null;
+  hasAudio?: boolean;
   hasEbook?: boolean;
 }
 
@@ -25,6 +35,9 @@ export type BulkFormatChoice = "mp3" | "epub" | "both";
 
 interface QueueItemInternal {
   state: ActiveDownload;
+  destination: DownloadDestination;
+  fileName: string;
+  bookFolderName?: string;
   abookId?: string | null;
   ebookId?: string | null;
   directUrl?: string;
@@ -35,11 +48,102 @@ interface QueueItemInternal {
   cancelRequested?: boolean;
 }
 
+export interface DownloadSettings {
+  customDownloadsDir?: string;
+  organizeByBookFolder: boolean;
+}
+
+function getSettingsFilePath(): string {
+  return path.join(
+    process.env.STORYTEL_DATA_DIR || DATA_DIR,
+    "download-settings.json",
+  );
+}
+
+export function getDownloadSettings(): DownloadSettings {
+  const settingsPath = getSettingsFilePath();
+  try {
+    if (fs.existsSync(settingsPath)) {
+      const parsed = JSON.parse(
+        fs.readFileSync(settingsPath, "utf8"),
+      ) as Partial<DownloadSettings>;
+      return {
+        customDownloadsDir:
+          typeof parsed.customDownloadsDir === "string" &&
+          parsed.customDownloadsDir.trim()
+            ? parsed.customDownloadsDir.trim()
+            : undefined,
+        organizeByBookFolder:
+          typeof parsed.organizeByBookFolder === "boolean"
+            ? parsed.organizeByBookFolder
+            : true,
+      };
+    }
+  } catch {
+    // ignore
+  }
+  return { organizeByBookFolder: true };
+}
+
+export function saveDownloadSettings(
+  partial: Partial<DownloadSettings>,
+): DownloadSettings {
+  ensureDataDirs();
+  const current = getDownloadSettings();
+  let nextCustomDir = current.customDownloadsDir;
+
+  if (partial.customDownloadsDir !== undefined) {
+    const trimmed = partial.customDownloadsDir.trim();
+    if (!trimmed) {
+      nextCustomDir = undefined;
+    } else {
+      const resolved = path.resolve(trimmed);
+      fs.mkdirSync(resolved, { recursive: true });
+      nextCustomDir = resolved;
+    }
+  }
+
+  const next: DownloadSettings = {
+    customDownloadsDir: nextCustomDir,
+    organizeByBookFolder:
+      typeof partial.organizeByBookFolder === "boolean"
+        ? partial.organizeByBookFolder
+        : current.organizeByBookFolder,
+  };
+
+  const settingsPath = getSettingsFilePath();
+  const dir = path.dirname(settingsPath);
+  if (!fs.existsSync(dir)) {
+    fs.mkdirSync(dir, { recursive: true, mode: 0o700 });
+  }
+  fs.writeFileSync(settingsPath, JSON.stringify(next, null, 2), "utf8");
+  return next;
+}
+
+export function getEffectiveDownloadsDir(): string {
+  ensureDataDirs();
+  const settings = getDownloadSettings();
+  if (settings.customDownloadsDir) {
+    try {
+      if (!fs.existsSync(settings.customDownloadsDir)) {
+        fs.mkdirSync(settings.customDownloadsDir, { recursive: true });
+      }
+      return settings.customDownloadsDir;
+    } catch {
+      // Fall back to default if custom drive/mount is unavailable
+    }
+  }
+  return process.env.STORYTEL_DATA_DIR
+    ? path.join(process.env.STORYTEL_DATA_DIR, "downloads")
+    : DOWNLOADS_DIR;
+}
+
 interface DownloadManagerState {
   items: Map<string, QueueItemInternal>;
   concurrency: number;
   runningCount: number;
   client: StorytelClient | null;
+  rateLimitUntil: number;
 }
 
 const globalForDownloads = globalThis as unknown as {
@@ -53,13 +157,20 @@ function getManager(): DownloadManagerState {
       concurrency: DEFAULT_CONCURRENCY,
       runningCount: 0,
       client: null,
+      rateLimitUntil: 0,
     };
   }
   return globalForDownloads.__storytelDownloadManager;
 }
 
-export function makeQueueId(bookId: string, format: DownloadFormat): string {
-  return `${bookId}:${format}`;
+export function makeQueueId(
+  bookId: string,
+  format: DownloadFormat,
+  destination: DownloadDestination = "local",
+): string {
+  return destination === "gdrive"
+    ? `${bookId}:${format}:gdrive`
+    : `${bookId}:${format}`;
 }
 
 export function isValidBookId(bookId: unknown): bookId is string {
@@ -75,15 +186,58 @@ function sanitizeTitle(title: string): string {
     .replace(/[. ]+$/, "");
 }
 
-function buildDownloadPath(
+function buildFileName(
   bookId: string,
   title: string | undefined,
   format: DownloadFormat,
 ): string {
-  ensureDataDirs();
   const safe = title ? sanitizeTitle(title) : "";
-  const fileName = safe ? `${safe} [${bookId}].${format}` : `${bookId}.${format}`;
-  return path.join(DOWNLOADS_DIR, fileName);
+  return safe ? `${safe} [${bookId}].${format}` : `${bookId}.${format}`;
+}
+
+function buildBookFolderName(bookId: string, title: string | undefined): string {
+  const safe = title ? sanitizeTitle(title) : "";
+  return safe || `Kitap ${bookId}`;
+}
+
+function buildDownloadPath(
+  bookId: string,
+  title: string | undefined,
+  format: DownloadFormat,
+  organizeByBookFolder?: boolean,
+): string {
+  const baseDir = getEffectiveDownloadsDir();
+  const fileName = buildFileName(bookId, title, format);
+  const useFolder =
+    typeof organizeByBookFolder === "boolean"
+      ? organizeByBookFolder
+      : getDownloadSettings().organizeByBookFolder;
+  if (useFolder) {
+    return path.join(baseDir, buildBookFolderName(bookId, title), fileName);
+  }
+  return path.join(baseDir, fileName);
+}
+
+function collectFilesInDownloadRoot(rootDir: string): string[] {
+  if (!fs.existsSync(rootDir)) return [];
+  const results: string[] = [];
+  for (const entry of fs.readdirSync(rootDir, { withFileTypes: true })) {
+    const full = path.join(rootDir, entry.name);
+    if (entry.isFile()) {
+      results.push(full);
+    } else if (entry.isDirectory()) {
+      try {
+        for (const sub of fs.readdirSync(full, { withFileTypes: true })) {
+          if (sub.isFile()) {
+            results.push(path.join(full, sub.name));
+          }
+        }
+      } catch {
+        // ignore unreadable dir
+      }
+    }
+  }
+  return results;
 }
 
 export function findDownloadedFile(
@@ -91,15 +245,19 @@ export function findDownloadedFile(
   format: DownloadFormat = "mp3",
 ): string | null {
   if (!isValidBookId(bookId)) return null;
-  ensureDataDirs();
-  const direct = path.join(DOWNLOADS_DIR, `${bookId}.${format}`);
+  const baseDir = getEffectiveDownloadsDir();
+  const direct = path.join(baseDir, `${bookId}.${format}`);
   if (fs.existsSync(direct)) return direct;
 
   const suffix = ` [${bookId}].${format}`;
-  const match = fs
-    .readdirSync(DOWNLOADS_DIR)
-    .find((name) => name.endsWith(suffix));
-  return match ? path.join(DOWNLOADS_DIR, match) : null;
+  const exactBare = `${bookId}.${format}`;
+  const allFiles = collectFilesInDownloadRoot(baseDir);
+  return (
+    allFiles.find((full) => {
+      const name = path.basename(full);
+      return name.endsWith(suffix) || name === exactBare;
+    }) || null
+  );
 }
 
 function findExistingPartFile(
@@ -108,14 +266,16 @@ function findExistingPartFile(
   preferredPartPath: string,
 ): string | null {
   if (fs.existsSync(preferredPartPath)) return preferredPartPath;
-  ensureDataDirs();
+  const baseDir = getEffectiveDownloadsDir();
   const suffix = ` [${bookId}].${format}.part`;
-  const directPart = path.join(DOWNLOADS_DIR, `${bookId}.${format}.part`);
-  if (fs.existsSync(directPart)) return directPart;
-  const match = fs
-    .readdirSync(DOWNLOADS_DIR)
-    .find((name) => name.endsWith(suffix));
-  return match ? path.join(DOWNLOADS_DIR, match) : null;
+  const exactBare = `${bookId}.${format}.part`;
+  const allFiles = collectFilesInDownloadRoot(baseDir);
+  return (
+    allFiles.find((full) => {
+      const name = path.basename(full);
+      return name.endsWith(suffix) || name === exactBare;
+    }) || null
+  );
 }
 
 function parseContentRangeTotal(header: string | null): number {
@@ -133,16 +293,18 @@ export function listDownloads(): {
   concurrency: number;
   totalBytes: number;
   downloadsDir: string;
+  settings: DownloadSettings;
 } {
-  ensureDataDirs();
+  const baseDir = getEffectiveDownloadsDir();
+  const settings = getDownloadSettings();
   const files: DownloadEntry[] = [];
   let totalBytes = 0;
 
-  for (const name of fs.readdirSync(DOWNLOADS_DIR)) {
+  for (const full of collectFilesInDownloadRoot(baseDir)) {
+    const name = path.basename(full);
     const extMatch = name.match(/\.(mp3|epub)$/i);
     if (!extMatch) continue;
     const format = extMatch[1].toLowerCase() as DownloadFormat;
-    const full = path.join(DOWNLOADS_DIR, name);
     try {
       const stat = fs.statSync(full);
       const idMatch =
@@ -185,7 +347,8 @@ export function listDownloads(): {
     queue,
     concurrency: mgr.concurrency,
     totalBytes,
-    downloadsDir: DOWNLOADS_DIR,
+    downloadsDir: baseDir,
+    settings,
   };
 }
 
@@ -236,9 +399,26 @@ export function getDownloadStatus(bookId: string): {
   };
 }
 
+async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
+  if (ms <= 0) return;
+  if (signal?.aborted) throw new Error("İptal edildi");
+  await new Promise<void>((resolve, reject) => {
+    const timer = setTimeout(() => {
+      signal?.removeEventListener("abort", onAbort);
+      resolve();
+    }, ms);
+    const onAbort = () => {
+      clearTimeout(timer);
+      reject(new Error("İptal edildi"));
+    };
+    signal?.addEventListener("abort", onAbort, { once: true });
+  });
+}
+
 async function resolveItemDownloadUrl(
   item: QueueItemInternal,
   client: StorytelClient | null,
+  signal?: AbortSignal,
 ): Promise<string> {
   if (item.directUrl) {
     return item.directUrl;
@@ -246,33 +426,158 @@ async function resolveItemDownloadUrl(
   if (!client) {
     throw new Error("Oturum bulunamadı. Lütfen yeniden giriş yapın.");
   }
-  if (item.state.format === "mp3") {
-    return client.getAudioStreamUrl(item.state.bookId, item.abookId);
+
+  const mgr = getManager();
+  const maxAttempts = 4;
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    const now = Date.now();
+    if (mgr.rateLimitUntil > now) {
+      await waitWithAbort(mgr.rateLimitUntil - now, signal);
+    }
+
+    try {
+      if (item.state.format === "mp3") {
+        return await client.getAudioStreamUrl(item.state.bookId, item.abookId);
+      }
+      const raw = await client.getEbookDownloadUrl(
+        item.state.bookId,
+        item.ebookId,
+      );
+      return raw.startsWith("/")
+        ? new URL(raw, "https://www.storytel.com").toString()
+        : raw;
+    } catch (err: any) {
+      const msg = String(err?.message || "");
+      const isRateLimit = msg.includes("429");
+      if (isRateLimit && attempt < maxAttempts - 1) {
+        const backoffMs = 15_000 * Math.pow(2, attempt); // 15s, 30s, 60s
+        mgr.rateLimitUntil = Math.max(mgr.rateLimitUntil, Date.now() + backoffMs);
+        await waitWithAbort(backoffMs, signal);
+        continue;
+      }
+      throw err;
+    }
   }
-  const raw = await client.getEbookDownloadUrl(item.state.bookId, item.ebookId);
-  return raw.startsWith("/")
-    ? new URL(raw, "https://www.storytel.com").toString()
-    : raw;
+
+  throw new Error("İndirme bağlantısı alınamadı.");
+}
+
+async function runDriveUploadItem(
+  item: QueueItemInternal,
+  controller: AbortController,
+): Promise<void> {
+  const mgr = getManager();
+  const { format } = item.state;
+
+  const accessToken = await getValidDriveAccessToken();
+  const bookIdSuffix = `[${item.state.bookId}].${format}`;
+
+  // Check if file already exists in Drive BEFORE creating any subfolder or downloading
+  const existingDrive = await findDriveFile(
+    accessToken,
+    undefined,
+    item.fileName,
+    undefined,
+    bookIdSuffix,
+  );
+  if (existingDrive) {
+    item.state.driveFileId = existingDrive.id;
+    item.state.downloadedBytes = existingDrive.size;
+    item.state.totalBytes = existingDrive.size;
+    item.state.percentage = 100;
+    item.state.speedBps = 0;
+    item.state.status = "skipped";
+    return;
+  }
+
+  const downloadUrl = await resolveItemDownloadUrl(
+    item,
+    mgr.client,
+    controller.signal,
+  );
+  const res = await fetch(downloadUrl, { signal: controller.signal });
+  if (!res.ok || !res.body) {
+    throw new Error(`İndirme başarısız (HTTP ${res.status})`);
+  }
+
+  if (format === "epub") {
+    const contentType = res.headers.get("content-type") || "";
+    if (contentType.includes("text/html")) {
+      throw new Error("Bu kitapta indirilebilir EPUB dosyası bulunmuyor.");
+    }
+  }
+
+  // Only create Drive folder/subfolder once we have a confirmed downloadable stream
+  const baseFolderId = await ensureDriveFolder(accessToken);
+  const folderId = item.bookFolderName
+    ? await ensureDriveSubfolder(accessToken, baseFolderId, item.bookFolderName)
+    : baseFolderId;
+
+  const totalBytes = parseInt(res.headers.get("content-length") || "0", 10);
+  item.state.downloadedBytes = 0;
+  item.state.totalBytes = totalBytes;
+
+  let lastSpeedCheckAt = Date.now();
+  let lastBytes = 0;
+
+  const mimeType = format === "epub" ? "application/epub+zip" : "audio/mpeg";
+  const uploaded = await uploadStreamToDrive({
+    accessToken,
+    folderId,
+    fileName: item.fileName,
+    mimeType,
+    totalBytes,
+    body: res.body,
+    signal: controller.signal,
+    onProgress: (uploadedBytes) => {
+      item.state.downloadedBytes = uploadedBytes;
+      const now = Date.now();
+      const elapsedMs = now - lastSpeedCheckAt;
+      if (elapsedMs >= 500) {
+        item.state.speedBps = Math.round(
+          ((uploadedBytes - lastBytes) / elapsedMs) * 1000,
+        );
+        lastSpeedCheckAt = now;
+        lastBytes = uploadedBytes;
+      }
+      if (totalBytes > 0) {
+        item.state.percentage = Math.min(
+          99,
+          Math.round((uploadedBytes / totalBytes) * 100),
+        );
+      }
+    },
+  });
+
+  item.state.driveFileId = uploaded.fileId;
+  item.state.downloadedBytes = uploaded.uploadedBytes;
+  item.state.totalBytes = uploaded.uploadedBytes;
+  item.state.percentage = 100;
+  item.state.speedBps = 0;
+  item.state.status = "completed";
 }
 
 async function runQueueItem(item: QueueItemInternal): Promise<void> {
   const mgr = getManager();
   const { bookId, format } = item.state;
 
-  // Double-check local disk before touching the network
-  const alreadyLocal = findDownloadedFile(bookId, format);
-  if (alreadyLocal) {
-    try {
-      const stat = fs.statSync(alreadyLocal);
-      item.state.downloadedBytes = stat.size;
-      item.state.totalBytes = stat.size;
-    } catch {
-      // ignore
+  if (item.destination === "local") {
+    // Double-check local disk before touching the network
+    const alreadyLocal = findDownloadedFile(bookId, format);
+    if (alreadyLocal) {
+      try {
+        const stat = fs.statSync(alreadyLocal);
+        item.state.downloadedBytes = stat.size;
+        item.state.totalBytes = stat.size;
+      } catch {
+        // ignore
+      }
+      item.state.percentage = 100;
+      item.state.speedBps = 0;
+      item.state.status = "skipped";
+      return;
     }
-    item.state.percentage = 100;
-    item.state.speedBps = 0;
-    item.state.status = "skipped";
-    return;
   }
 
   const controller = new AbortController();
@@ -284,12 +589,25 @@ async function runQueueItem(item: QueueItemInternal): Promise<void> {
 
   let writeStream: fs.WriteStream | null = null;
   try {
-    const downloadUrl = await resolveItemDownloadUrl(item, mgr.client);
+    if (item.destination === "gdrive") {
+      await runDriveUploadItem(item, controller);
+      return;
+    }
+
+    const downloadUrl = await resolveItemDownloadUrl(
+    item,
+    mgr.client,
+    controller.signal,
+  );
 
     // Check for existing .part file to resume from
     const existingPart = findExistingPartFile(bookId, format, item.partPath);
     if (existingPart && existingPart !== item.partPath) {
       try {
+        const partDir = path.dirname(item.partPath);
+        if (!fs.existsSync(partDir)) {
+          fs.mkdirSync(partDir, { recursive: true });
+        }
         fs.renameSync(existingPart, item.partPath);
       } catch {
         // ignore if rename fails
@@ -353,6 +671,10 @@ async function runQueueItem(item: QueueItemInternal): Promise<void> {
       );
     }
 
+    const partDir = path.dirname(item.partPath);
+    if (!fs.existsSync(partDir)) {
+      fs.mkdirSync(partDir, { recursive: true });
+    }
     writeStream = fs.createWriteStream(item.partPath, {
       flags: isPartial ? "a" : "w",
     });
@@ -384,16 +706,35 @@ async function runQueueItem(item: QueueItemInternal): Promise<void> {
         }
 
         if (!writeStream.write(value)) {
-          await new Promise<void>((resolve) =>
-            writeStream!.once("drain", resolve),
-          );
+          await new Promise<void>((resolve, reject) => {
+            const onDrain = () => {
+              cleanup();
+              resolve();
+            };
+            const onError = (e: Error) => {
+              cleanup();
+              reject(e);
+            };
+            const onClose = () => {
+              cleanup();
+              reject(new Error("Yazma akışı beklenmedik şekilde kapandı"));
+            };
+            const cleanup = () => {
+              writeStream?.off("drain", onDrain);
+              writeStream?.off("error", onError);
+              writeStream?.off("close", onClose);
+            };
+            writeStream!.once("drain", onDrain);
+            writeStream!.once("error", onError);
+            writeStream!.once("close", onClose);
+          });
         }
       }
     }
 
     await new Promise<void>((resolve, reject) => {
+      writeStream!.once("error", reject);
       writeStream!.end(() => resolve());
-      writeStream!.on("error", reject);
     });
 
     fs.renameSync(item.partPath, item.finalPath);
@@ -423,6 +764,10 @@ async function runQueueItem(item: QueueItemInternal): Promise<void> {
       // Keep .part file intact on transient network errors too!
       item.state.status = "error";
       item.state.error = err?.message || "İndirme hatası";
+      console.error(
+        `[download-queue] ${item.state.id} (${item.destination}) failed:`,
+        item.state.error,
+      );
     }
   } finally {
     item.controller = null;
@@ -473,6 +818,7 @@ export function startBackgroundDownload(
     return { ...existing.state };
   }
 
+  const fileName = buildFileName(bookId, title, format);
   const finalPath = buildDownloadPath(bookId, title, format);
   const partPath = `${finalPath}.part`;
 
@@ -486,11 +832,14 @@ export function startBackgroundDownload(
     totalBytes: 0,
     speedBps: 0,
     status: "queued",
+    destination: "local",
     addedAt: new Date().toISOString(),
   };
 
   mgr.items.set(id, {
     state,
+    destination: "local",
+    fileName,
     directUrl: streamUrl,
     controller: null,
     finalPath,
@@ -506,11 +855,19 @@ export function enqueueBulkDownloads(
   formats: BulkFormatChoice,
   client: StorytelClient,
   concurrency?: number,
+  destination: DownloadDestination = "local",
+  existingDriveFiles?: Map<string, { id: string; name: string; size: number }>,
 ): {
   queuedCount: number;
   skippedCount: number;
   items: ActiveDownload[];
 } {
+  if (destination === "gdrive" && !getDriveStatus().connected) {
+    throw new Error(
+      "Google Drive bağlı değil. Önce İndirilenler sekmesinden Google Drive'ı bağlayın.",
+    );
+  }
+
   const mgr = getManager();
   mgr.client = client;
 
@@ -529,11 +886,14 @@ export function enqueueBulkDownloads(
     if (!isValidBookId(book.bookId)) continue;
 
     for (const format of targetFormats) {
+      if (format === "mp3" && book.hasAudio === false) {
+        continue;
+      }
       if (format === "epub" && book.hasEbook === false) {
         continue;
       }
 
-      const id = makeQueueId(book.bookId, format);
+      const id = makeQueueId(book.bookId, format, destination);
       const existing = mgr.items.get(id);
 
       // Already downloading or queued: don't duplicate
@@ -546,49 +906,103 @@ export function enqueueBulkDownloads(
         continue;
       }
 
-      // Check local disk first: never re-download completed files
-      const localFile = findDownloadedFile(book.bookId, format);
-      if (localFile) {
-        let size = 0;
-        try {
-          size = fs.statSync(localFile).size;
-        } catch {
-          // ignore
+      const fileName = buildFileName(book.bookId, book.title, format);
+
+      // Check local disk or pre-fetched Drive index first: never re-download completed files
+      if (destination === "gdrive" && existingDriveFiles) {
+        const driveHit = existingDriveFiles.get(`${book.bookId}:${format}`);
+        if (driveHit) {
+          const skippedState: ActiveDownload = {
+            id,
+            bookId: book.bookId,
+            format,
+            title: book.title || `Kitap ${book.bookId}`,
+            percentage: 100,
+            downloadedBytes: driveHit.size,
+            totalBytes: driveHit.size,
+            speedBps: 0,
+            status: "skipped",
+            destination,
+            driveFileId: driveHit.id,
+            addedAt: new Date().toISOString(),
+          };
+          mgr.items.set(id, {
+            state: skippedState,
+            destination,
+            fileName,
+            abookId: book.abookId,
+            ebookId: book.ebookId,
+            controller: null,
+            finalPath: path.join(getEffectiveDownloadsDir(), fileName),
+            partPath: path.join(getEffectiveDownloadsDir(), `${fileName}.part`),
+          });
+          skippedCount += 1;
+          addedOrUpdated.push({ ...skippedState });
+          continue;
         }
-        const skippedState: ActiveDownload = {
-          id,
-          bookId: book.bookId,
-          format,
-          title: book.title || `Kitap ${book.bookId}`,
-          percentage: 100,
-          downloadedBytes: size,
-          totalBytes: size,
-          speedBps: 0,
-          status: "skipped",
-          addedAt: new Date().toISOString(),
-        };
-        mgr.items.set(id, {
-          state: skippedState,
-          abookId: book.abookId,
-          ebookId: book.ebookId,
-          controller: null,
-          finalPath: localFile,
-          partPath: `${localFile}.part`,
-        });
-        skippedCount += 1;
-        addedOrUpdated.push({ ...skippedState });
-        continue;
       }
 
-      const finalPath = buildDownloadPath(book.bookId, book.title, format);
+      if (destination === "local") {
+        const localFile = findDownloadedFile(book.bookId, format);
+        if (localFile) {
+          let size = 0;
+          try {
+            size = fs.statSync(localFile).size;
+          } catch {
+            // ignore
+          }
+          const skippedState: ActiveDownload = {
+            id,
+            bookId: book.bookId,
+            format,
+            title: book.title || `Kitap ${book.bookId}`,
+            percentage: 100,
+            downloadedBytes: size,
+            totalBytes: size,
+            speedBps: 0,
+            status: "skipped",
+            destination,
+            addedAt: new Date().toISOString(),
+          };
+          mgr.items.set(id, {
+            state: skippedState,
+            destination,
+            fileName,
+            abookId: book.abookId,
+            ebookId: book.ebookId,
+            controller: null,
+            finalPath: localFile,
+            partPath: `${localFile}.part`,
+          });
+          skippedCount += 1;
+          addedOrUpdated.push({ ...skippedState });
+          continue;
+        }
+      }
+
+      const settings = getDownloadSettings();
+      const bookFolderName = settings.organizeByBookFolder
+        ? buildBookFolderName(book.bookId, book.title)
+        : undefined;
+      const finalPath =
+        destination === "local"
+          ? buildDownloadPath(
+              book.bookId,
+              book.title,
+              format,
+              settings.organizeByBookFolder,
+            )
+          : path.join(getEffectiveDownloadsDir(), fileName);
       const partPath = `${finalPath}.part`;
       let existingPartBytes = 0;
-      const foundPart = findExistingPartFile(book.bookId, format, partPath);
-      if (foundPart) {
-        try {
-          existingPartBytes = fs.statSync(foundPart).size;
-        } catch {
-          // ignore
+      if (destination === "local") {
+        const foundPart = findExistingPartFile(book.bookId, format, partPath);
+        if (foundPart) {
+          try {
+            existingPartBytes = fs.statSync(foundPart).size;
+          } catch {
+            // ignore
+          }
         }
       }
 
@@ -602,11 +1016,15 @@ export function enqueueBulkDownloads(
         totalBytes: 0,
         speedBps: 0,
         status: "queued",
+        destination,
         addedAt: new Date().toISOString(),
       };
 
       mgr.items.set(id, {
         state,
+        destination,
+        fileName,
+        bookFolderName,
         abookId: book.abookId,
         ebookId: book.ebookId,
         controller: null,
@@ -738,6 +1156,16 @@ export function cancelOrDeleteDownload(
       try {
         fs.unlinkSync(filePath);
         didAny = true;
+        // Remove empty book subfolder if applicable
+        const parentDir = path.dirname(filePath);
+        const baseDir = getEffectiveDownloadsDir();
+        if (
+          path.resolve(parentDir) !== path.resolve(baseDir) &&
+          fs.existsSync(parentDir) &&
+          fs.readdirSync(parentDir).length === 0
+        ) {
+          fs.rmdirSync(parentDir);
+        }
       } catch {
         // ignore
       }

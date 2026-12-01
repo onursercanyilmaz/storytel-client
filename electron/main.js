@@ -654,6 +654,15 @@ ipcMain.handle("desktop:open-path", async (_e, filePath) => {
   }
   return false;
 });
+ipcMain.handle("desktop:select-directory", async () => {
+  const res = await dialog.showOpenDialog(mainWindow || undefined, {
+    properties: ["openDirectory", "createDirectory"],
+  });
+  if (res.canceled || !res.filePaths || res.filePaths.length === 0) {
+    return null;
+  }
+  return res.filePaths[0];
+});
 
 const gotTheLock = app.requestSingleInstanceLock();
 

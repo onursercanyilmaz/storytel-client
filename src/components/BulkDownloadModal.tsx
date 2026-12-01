@@ -1,18 +1,28 @@
 "use client";
 
-import React, { useMemo, useState } from "react";
+import React, { useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   CheckCircle2,
+  Cloud,
   Download,
+  FolderOpen,
+  HardDrive,
   Headphones,
   Layers,
   Loader2,
   X,
 } from "lucide-react";
-import type { BookshelfBook } from "@/lib/storytel/types";
+import type { BookshelfBook, DownloadDestination } from "@/lib/storytel/types";
 
 type FormatOption = "mp3" | "epub" | "both";
+
+interface DriveStatus {
+  configured: boolean;
+  connected: boolean;
+  email?: string;
+  folderName: string;
+}
 
 export function BulkDownloadModal({
   books,
@@ -26,9 +36,44 @@ export function BulkDownloadModal({
   onStarted: (result: { queuedCount: number; skippedCount: number }) => void;
 }) {
   const [format, setFormat] = useState<FormatOption>("mp3");
+  const [destination, setDestination] = useState<DownloadDestination>("local");
+  const [driveStatus, setDriveStatus] = useState<DriveStatus | null>(null);
+  const [customDownloadsDir, setCustomDownloadsDir] = useState("");
+  const [defaultDownloadsDir, setDefaultDownloadsDir] = useState("");
+  const [driveFolderName, setDriveFolderName] = useState("Storytel Client");
+  const [organizeByBookFolder, setOrganizeByBookFolder] = useState(true);
   const [concurrency, setConcurrency] = useState<number>(2);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
+
+  useEffect(() => {
+    void fetch("/api/gdrive/status")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data) {
+          setDriveStatus(data);
+          if (data.folderName) setDriveFolderName(data.folderName);
+        }
+      })
+      .catch(() => {});
+
+    void fetch("/api/downloads/settings")
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (data?.settings) {
+          setCustomDownloadsDir(data.settings.customDownloadsDir || "");
+          setOrganizeByBookFolder(
+            typeof data.settings.organizeByBookFolder === "boolean"
+              ? data.settings.organizeByBookFolder
+              : true,
+          );
+        }
+        if (data?.effectiveDownloadsDir) {
+          setDefaultDownloadsDir(data.effectiveDownloadsDir);
+        }
+      })
+      .catch(() => {});
+  }, []);
 
   const summary = useMemo(() => {
     const audioBooks = books.filter((b) => Boolean(b.abookId) || b.durationMs > 0);
@@ -50,12 +95,18 @@ export function BulkDownloadModal({
     try {
       const payload = {
         formats: format,
+        destination,
         concurrency,
+        organizeByBookFolder,
+        ...(destination === "local"
+          ? { customDownloadsDir: customDownloadsDir.trim() }
+          : { driveFolderName: driveFolderName.trim() || "Storytel Client" }),
         books: books.map((b) => ({
           bookId: b.id,
           title: b.title,
           abookId: b.abookId,
           ebookId: b.ebookId,
+          hasAudio: Boolean(b.abookId) || b.durationMs > 0,
           hasEbook: b.hasEbook,
         })),
       };
@@ -155,6 +206,111 @@ export function BulkDownloadModal({
             </div>
           </div>
 
+          {/* Destination Selection */}
+          <div className="space-y-2">
+            <label className="text-xs font-bold uppercase tracking-wider st-muted block">
+              Hedef Konum
+            </label>
+            <div className="grid grid-cols-2 gap-2.5">
+              <button
+                type="button"
+                onClick={() => setDestination("local")}
+                className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                  destination === "local"
+                    ? "st-accent-soft border-[#FF5500] text-[#FF5500]"
+                    : "st-surface-alt st-border st-ink hover:border-[#FF5500]/50"
+                }`}
+              >
+                <HardDrive className="w-4 h-4 mb-1.5" />
+                <div className="text-xs font-bold">Bilgisayara İndir</div>
+                <div className="text-[11px] opacity-75 mt-0.5">
+                  Lokal diske kaydet
+                </div>
+              </button>
+
+              <button
+                type="button"
+                onClick={() => setDestination("gdrive")}
+                className={`p-3 rounded-2xl border text-left transition cursor-pointer ${
+                  destination === "gdrive"
+                    ? "st-accent-soft border-[#FF5500] text-[#FF5500]"
+                    : "st-surface-alt st-border st-ink hover:border-[#FF5500]/50"
+                }`}
+              >
+                <Cloud className="w-4 h-4 mb-1.5" />
+                <div className="text-xs font-bold">Google Drive</div>
+                <div className="text-[11px] opacity-75 mt-0.5 truncate">
+                  {driveStatus?.connected
+                    ? driveStatus.email || driveStatus.folderName
+                    : "Bağlı değil (İndirilenler'den bağla)"}
+                </div>
+              </button>
+            </div>
+          </div>
+
+          {/* Path & Book Folder Structure */}
+          <div className="space-y-2.5">
+            <label className="text-xs font-bold uppercase tracking-wider st-muted block">
+              {destination === "gdrive" ? "Drive Hedef Klasörü" : "Kayıt Klasörü (Path)"}
+            </label>
+
+            {destination === "local" ? (
+              <div className="flex items-center gap-2">
+                <input
+                  type="text"
+                  value={customDownloadsDir}
+                  onChange={(e) => setCustomDownloadsDir(e.target.value)}
+                  placeholder={defaultDownloadsDir || "Varsayılan (.data/downloads)"}
+                  className="flex-1 min-w-0 px-3 py-2 rounded-xl st-surface-alt border st-border text-xs font-mono st-ink outline-none focus:border-[#FF5500]"
+                />
+                {typeof window !== "undefined" &&
+                  window.storytelDesktop?.selectDirectory && (
+                    <button
+                      type="button"
+                      onClick={async () => {
+                        const chosen =
+                          await window.storytelDesktop?.selectDirectory?.();
+                        if (chosen) setCustomDownloadsDir(chosen);
+                      }}
+                      className="px-3 py-2 rounded-xl st-surface-alt border st-border text-xs font-semibold st-ink hover:border-[#FF5500] flex items-center gap-1.5 shrink-0 cursor-pointer"
+                    >
+                      <FolderOpen className="w-3.5 h-3.5" />
+                      <span>Klasör Seç</span>
+                    </button>
+                  )}
+              </div>
+            ) : (
+              <input
+                type="text"
+                value={driveFolderName}
+                onChange={(e) => setDriveFolderName(e.target.value)}
+                placeholder="Storytel Client"
+                className="w-full px-3 py-2 rounded-xl st-surface-alt border st-border text-xs st-ink outline-none focus:border-[#FF5500]"
+              />
+            )}
+
+            <label className="flex items-center gap-2 text-xs st-ink cursor-pointer select-none">
+              <input
+                type="checkbox"
+                checked={organizeByBookFolder}
+                onChange={(e) => setOrganizeByBookFolder(e.target.checked)}
+                className="accent-[#FF5500] w-3.5 h-3.5 rounded"
+              />
+              <span>
+                Her kitap için kendi adında klasör oluştur (ses + e-kitap aynı klasörde)
+              </span>
+            </label>
+
+            {organizeByBookFolder && (
+              <div className="px-3 py-1.5 rounded-xl st-surface-alt text-[11px] font-mono st-muted truncate">
+                Örnek:{" "}
+                {destination === "gdrive"
+                  ? `Drive/${driveFolderName || "Storytel Client"}/${books[0]?.title || "Kitap Adı"}/...`
+                  : `${customDownloadsDir || defaultDownloadsDir || "downloads"}/${books[0]?.title || "Kitap Adı"}/...`}
+              </div>
+            )}
+          </div>
+
           {/* Concurrency Selection */}
           <div className="space-y-2">
             <div className="flex items-center justify-between">
@@ -195,8 +351,9 @@ export function BulkDownloadModal({
           <div className="p-3.5 rounded-2xl st-surface-alt border st-border flex items-start gap-2.5 text-xs st-muted">
             <CheckCircle2 className="w-4 h-4 text-emerald-500 shrink-0 mt-0.5" />
             <span>
-              Zaten lokal diskte bulunan dosyalar tekrar indirilmez ve otomatik
-              atlanır. Yarım kalan indirmeler kaldığı yerden devam eder.
+              {destination === "gdrive"
+                ? `Dosyalar PC'nizde yer kaplamadan doğrudan Google Drive (${driveStatus?.folderName || "Storytel Client"}) klasörüne stream olarak yüklenir. Drive'da zaten bulunanlar atlanır.`
+                : "Zaten lokal diskte bulunan dosyalar tekrar indirilmez ve otomatik atlanır. Yarım kalan indirmeler kaldığı yerden devam eder."}
             </span>
           </div>
 
@@ -217,7 +374,16 @@ export function BulkDownloadModal({
           </button>
           <button
             type="button"
-            disabled={submitting || books.length === 0}
+            disabled={
+              submitting ||
+              books.length === 0 ||
+              (destination === "gdrive" && !driveStatus?.connected) ||
+              (format === "mp3" && summary.audioTotal === 0) ||
+              (format === "epub" && summary.epubTotal === 0) ||
+              (format === "both" &&
+                summary.audioTotal === 0 &&
+                summary.epubTotal === 0)
+            }
             onClick={handleStart}
             className="px-5 py-2 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-2 disabled:opacity-50 cursor-pointer"
           >

@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Check,
+  FolderPlus,
   Headphones,
   Loader2,
   Play,
@@ -11,17 +12,25 @@ import {
   RotateCw,
   Sparkles,
 } from "lucide-react";
-import type { BookshelfBook, SearchResultBook } from "@/lib/storytel/types";
+import type {
+  BookshelfBook,
+  CustomCollection,
+  SearchResultBook,
+} from "@/lib/storytel/types";
 import { formatDurationMs, getLanguageLabel } from "@/lib/format";
 import { usePlayer } from "./PlayerContext";
 import { usePreferences } from "./PreferencesContext";
 import { useProfiles } from "./ProfileContext";
+import { CollectionIcon } from "./CollectionIcon";
 
 interface SearchViewProps {
   query: string;
   searchNonce: number;
   shelfBookIds: Set<string>;
   shelfBooks?: BookshelfBook[];
+  collections?: CustomCollection[];
+  onToggleCollection?: (collectionId: string, bookId: string) => Promise<void>;
+  onCreateCollection?: (name: string) => Promise<void>;
   onSearchQuery?: (q: string) => void;
   onAddToShelf: (bookId: string) => Promise<void>;
   onOpenDetail: (bookId: string) => void;
@@ -53,6 +62,9 @@ export default function SearchView({
   searchNonce,
   shelfBookIds,
   shelfBooks,
+  collections = [],
+  onToggleCollection,
+  onCreateCollection,
   onSearchQuery,
   onAddToShelf,
   onOpenDetail,
@@ -63,10 +75,26 @@ export default function SearchView({
   const { activeProfile } = useProfiles();
 
   const [results, setResults] = useState<SearchResultBook[]>([]);
+  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [selectedId, setSelectedId] = useState<string | null>(null);
   const [loading, setLoading] = useState(false);
   const [hasSearched, setHasSearched] = useState(false);
   const [addingId, setAddingId] = useState<string | null>(null);
+  const [newColOpen, setNewColOpen] = useState(false);
+  const [newColName, setNewColName] = useState("");
+  const [creatingCol, setCreatingCol] = useState(false);
+  const [detailFormats, setDetailFormats] = useState<
+    Record<
+      string,
+      {
+        hasAbook: boolean;
+        hasEbook: boolean;
+        abookId?: string | null;
+        ebookId?: string | null;
+      }
+    >
+  >({});
 
   // Recommendations state
   const [recommendations, setRecommendations] = useState<SearchResultBook[]>([]);
@@ -118,6 +146,7 @@ export default function SearchView({
     if (!trimmed) {
       setHasSearched(false);
       setResults([]);
+      setNextPageToken(null);
       return;
     }
     let active = true;
@@ -135,11 +164,15 @@ export default function SearchView({
           ? data.results
           : [];
         setResults(items);
+        setNextPageToken(
+          typeof data.nextPageToken === "string" ? data.nextPageToken : null,
+        );
         setSelectedId(items[0]?.id ?? null);
       })
       .catch(() => {
         if (!active) return;
         setResults([]);
+        setNextPageToken(null);
         setSelectedId(null);
       })
       .finally(() => {
@@ -200,6 +233,31 @@ export default function SearchView({
     () => filtered.find((b) => b.id === selectedId) ?? filtered[0] ?? null,
     [filtered, selectedId],
   );
+
+  useEffect(() => {
+    if (!selectedBook) return;
+    const id = selectedBook.id;
+    if (detailFormats[id]) return;
+    let active = true;
+    fetch(`/api/books/${encodeURIComponent(id)}`)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (!active || !d) return;
+        setDetailFormats((prev) => ({
+          ...prev,
+          [id]: {
+            hasAbook: Boolean(d.hasAbook),
+            hasEbook: Boolean(d.hasEbook),
+            abookId: d.abookId ?? null,
+            ebookId: d.ebookId ?? null,
+          },
+        }));
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [selectedBook, detailFormats]);
 
   return (
     <div className="space-y-5">
@@ -788,10 +846,67 @@ export default function SearchView({
                 </div>
               );
             })}
+
+            {nextPageToken && (
+              <div className="pt-2 flex justify-center">
+                <button
+                  type="button"
+                  disabled={loadingMore}
+                  onClick={async () => {
+                    if (!nextPageToken || loadingMore) return;
+                    setLoadingMore(true);
+                    try {
+                      const res = await fetch(
+                        `/api/search?q=${encodeURIComponent(query.trim())}&pageToken=${encodeURIComponent(nextPageToken)}`,
+                      );
+                      if (res.ok) {
+                        const data = await res.json();
+                        const more: SearchResultBook[] = Array.isArray(data.results)
+                          ? data.results
+                          : [];
+                        setResults((prev) => {
+                          const seen = new Set(prev.map((x) => x.id));
+                          return [...prev, ...more.filter((x) => !seen.has(x.id))];
+                        });
+                        setNextPageToken(
+                          typeof data.nextPageToken === "string"
+                            ? data.nextPageToken
+                            : null,
+                        );
+                      }
+                    } finally {
+                      setLoadingMore(false);
+                    }
+                  }}
+                  className="px-6 py-2.5 rounded-full st-surface border st-border hover:border-[#FF5500] text-xs font-bold st-ink flex items-center gap-2 transition cursor-pointer disabled:opacity-50"
+                >
+                  {loadingMore && <Loader2 className="w-3.5 h-3.5 animate-spin text-[#FF5500]" />}
+                  <span>
+                    {loadingMore
+                      ? lang === "tr"
+                        ? "Yükleniyor..."
+                        : "Loading..."
+                      : lang === "tr"
+                        ? "Daha Fazla Göster"
+                        : "Load More"}
+                  </span>
+                </button>
+              </div>
+            )}
           </div>
 
           {/* Right Preview Pane */}
-          {selectedBook && (
+          {selectedBook && (() => {
+            const enriched = detailFormats[selectedBook.id];
+            const hasAbook = enriched?.hasAbook ?? selectedBook.hasAbook;
+            const hasEbook = enriched?.hasEbook ?? selectedBook.hasEbook;
+            const toShelfBook = (): BookshelfBook => ({
+              ...searchBookToShelfBook(selectedBook),
+              abookId: enriched?.abookId ?? (hasAbook ? selectedBook.id : null),
+              ebookId: enriched?.ebookId ?? (hasEbook ? selectedBook.id : null),
+              hasEbook,
+            });
+            return (
             <aside className="lg:col-span-4 st-surface border st-border rounded-3xl p-6 sticky top-20 space-y-5">
               <div className="flex flex-col items-center text-center">
                 {selectedBook.coverUrl ? (
@@ -811,7 +926,7 @@ export default function SearchView({
 
               <div className="space-y-2">
                 <div className="grid grid-cols-2 gap-2.5">
-                  {selectedBook.hasAbook ? (
+                  {hasAbook ? (
                     <button
                       type="button"
                       onClick={() =>
@@ -829,12 +944,10 @@ export default function SearchView({
                       <Play className="w-3.5 h-3.5 fill-current" />
                       {t("search.listen")}
                     </button>
-                  ) : selectedBook.hasEbook ? (
+                  ) : hasEbook ? (
                     <button
                       type="button"
-                      onClick={() =>
-                        onOpenReadListen(searchBookToShelfBook(selectedBook))
-                      }
+                      onClick={() => onOpenReadListen(toShelfBook())}
                       className="py-2.5 px-4 rounded-xl st-accent-bg text-white text-xs font-bold flex items-center justify-center gap-1.5 shadow-md shadow-[#FF5500]/25 cursor-pointer"
                     >
                       <BookOpen className="w-3.5 h-3.5" />
@@ -868,17 +981,107 @@ export default function SearchView({
                   )}
                 </div>
 
-                {selectedBook.hasAbook && selectedBook.hasEbook && (
+                {hasAbook && hasEbook && (
                   <button
                     type="button"
-                    onClick={() =>
-                      onOpenReadListen(searchBookToShelfBook(selectedBook))
-                    }
+                    onClick={() => onOpenReadListen(toShelfBook())}
                     className="w-full py-2.5 px-4 rounded-xl st-accent-soft border border-[#FF5500]/40 text-[#FF5500] hover:bg-[#FF5500] hover:text-white text-xs font-bold flex items-center justify-center gap-1.5 transition cursor-pointer"
                   >
                     <BookOpen className="w-3.5 h-3.5" />
                     {lang === "tr" ? "Oku & Dinle (Yan Yana)" : "Read & Listen (Split View)"}
                   </button>
+                )}
+
+                {onToggleCollection && (
+                  <div className="pt-2 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="text-[11px] font-bold uppercase tracking-wider st-muted flex items-center gap-1">
+                        <FolderPlus className="w-3.5 h-3.5" />
+                        {lang === "tr" ? "Kitaplıklarıma Ekle" : "Add to Library"}
+                      </span>
+                      {onCreateCollection && (
+                        <button
+                          type="button"
+                          onClick={() => setNewColOpen((v) => !v)}
+                          className="text-[11px] font-semibold text-[#FF5500] hover:underline cursor-pointer"
+                        >
+                          {newColOpen ? (lang === "tr" ? "Kapat" : "Close") : (lang === "tr" ? "+ Yeni Kitaplık" : "+ New")}
+                        </button>
+                      )}
+                    </div>
+
+                    {newColOpen && onCreateCollection && (
+                      <form
+                        onSubmit={async (e) => {
+                          e.preventDefault();
+                          if (!newColName.trim() || creatingCol) return;
+                          setCreatingCol(true);
+                          try {
+                            await onCreateCollection(newColName.trim());
+                            setNewColName("");
+                            setNewColOpen(false);
+                          } finally {
+                            setCreatingCol(false);
+                          }
+                        }}
+                        className="flex items-center gap-1.5"
+                      >
+                        <input
+                          type="text"
+                          value={newColName}
+                          onChange={(e) => setNewColName(e.target.value)}
+                          placeholder={lang === "tr" ? "Koleksiyon adı (örn. AI)" : "Collection name"}
+                          className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg st-surface-alt border st-border text-xs st-ink outline-none focus:border-[#FF5500]"
+                        />
+                        <button
+                          type="submit"
+                          disabled={creatingCol || !newColName.trim()}
+                          className="px-2.5 py-1.5 rounded-lg st-accent-bg text-white text-[11px] font-bold disabled:opacity-50 cursor-pointer"
+                        >
+                          {lang === "tr" ? "Ekle" : "Add"}
+                        </button>
+                      </form>
+                    )}
+
+                    {collections.length === 0 ? (
+                      <p className="text-[11px] st-muted">
+                        {lang === "tr"
+                          ? "Henüz koleksiyon yok. Yukarıdan + Yeni ile oluşturabilirsiniz."
+                          : "No collections yet."}
+                      </p>
+                    ) : (
+                      <div className="flex flex-wrap gap-1.5">
+                        {collections.map((col) => {
+                          const isMember = col.bookIds.includes(selectedBook.id);
+                          return (
+                            <button
+                              key={col.id}
+                              type="button"
+                              onClick={() =>
+                                void onToggleCollection(col.id, selectedBook.id)
+                              }
+                              className={`px-2.5 py-1 rounded-full text-[11px] font-semibold border flex items-center gap-1 transition cursor-pointer ${
+                                isMember
+                                  ? "border-[#FF5500] st-accent-soft text-[#FF5500]"
+                                  : "st-surface-alt st-border st-muted hover:st-ink"
+                              }`}
+                            >
+                              {isMember ? (
+                                <Check className="w-3 h-3" />
+                              ) : (
+                                <CollectionIcon
+                                  icon={col.icon}
+                                  color={col.color}
+                                  className="w-3 h-3"
+                                />
+                              )}
+                              <span>{col.name}</span>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
                 )}
               </div>
 
@@ -939,7 +1142,8 @@ export default function SearchView({
                 </div>
               )}
             </aside>
-          )}
+            );
+          })()}
         </div>
       )}
     </div>

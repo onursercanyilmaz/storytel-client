@@ -93,6 +93,7 @@ export interface CustomCollection {
 }
 
 export type DownloadFormat = "mp3" | "epub";
+export type DownloadDestination = "local" | "gdrive";
 
 export type DownloadQueueStatus =
   | "queued"
@@ -123,6 +124,8 @@ export interface ActiveDownload {
   totalBytes: number;
   speedBps?: number;
   status: DownloadQueueStatus;
+  destination?: DownloadDestination;
+  driveFileId?: string;
   error?: string;
   addedAt?: string;
 }

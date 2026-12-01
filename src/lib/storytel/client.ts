@@ -407,6 +407,60 @@ export class StorytelClient {
     return books;
   }
 
+  /**
+   * Best-effort fetch of custom user lists/collections from Storytel.
+   * Returns an empty array if the account has no lists or the endpoint is unavailable.
+   */
+  async getCustomLists(): Promise<
+    Array<{ id: string; name: string; bookIds: string[] }>
+  > {
+    const endpoints = [
+      "https://api.storytel.net/libraries/lists",
+      "https://api.storytel.net/lists",
+    ];
+    for (const url of endpoints) {
+      try {
+        const res = await this.apiFetch(url, { method: "GET" }, false);
+        if (!res.ok) continue;
+        const data = (await res.json().catch(() => null)) as any;
+        const rawLists: any[] = Array.isArray(data)
+          ? data
+          : Array.isArray(data?.lists)
+            ? data.lists
+            : Array.isArray(data?.items)
+              ? data.items
+              : [];
+        if (rawLists.length === 0) continue;
+
+        const parsed: Array<{ id: string; name: string; bookIds: string[] }> = [];
+        for (const l of rawLists) {
+          const id = String(l?.id ?? l?.listId ?? "").trim();
+          const name = String(l?.name ?? l?.title ?? "").trim();
+          if (!name) continue;
+          const rawItems: any[] = Array.isArray(l?.items)
+            ? l.items
+            : Array.isArray(l?.consumables)
+              ? l.consumables
+              : Array.isArray(l?.bookIds)
+                ? l.bookIds
+                : [];
+          const bookIds = rawItems
+            .map((it) =>
+              typeof it === "string" || typeof it === "number"
+                ? String(it)
+                : String(it?.consumableId ?? it?.id ?? it?.bookId ?? ""),
+            )
+            .filter((bid) => /^\d+$/.test(bid));
+          parsed.push({ id: id || name, name, bookIds });
+        }
+        if (parsed.length > 0) return parsed;
+      } catch {
+        // try next endpoint
+      }
+    }
+    return [];
+  }
+
   async getBookDetails(consumableId: string): Promise<any> {
     const res = await this.apiFetch(
       `https://api.storytel.net/book-details/consumables/${encodeURIComponent(consumableId)}?kidsMode=false&configVariant=default`,
@@ -504,8 +558,16 @@ export class StorytelClient {
   }
 
   async searchCatalog(query: string): Promise<SearchResultBook[]> {
+    const page = await this.searchCatalogPage(query);
+    return page.results;
+  }
+
+  async searchCatalogPage(
+    query: string,
+    pageToken?: string | null,
+  ): Promise<{ results: SearchResultBook[]; nextPageToken: string | null }> {
     const trimmed = query.trim();
-    if (!trimmed) return [];
+    if (!trimmed) return { results: [], nextPageToken: null };
 
     const results: SearchResultBook[] = [];
     const seen = new Set<string>();
@@ -516,8 +578,11 @@ export class StorytelClient {
       `https://api.storytel.net/search?query=${encodeURIComponent(trimmed)}&kidsMode=false`,
     ];
 
-    for (const url of endpoints) {
+    for (const baseUrl of endpoints) {
       try {
+        const url = pageToken
+          ? `${baseUrl}&pageToken=${encodeURIComponent(pageToken)}`
+          : baseUrl;
         const res = await this.apiFetch(url);
         if (!res.ok) continue;
         const data = await res.json();
@@ -537,7 +602,9 @@ export class StorytelClient {
           );
           if (!id || !title || seen.has(id)) continue;
 
-          const formats: any[] = Array.isArray(model.formats) ? model.formats : [];
+          const formats: any[] = Array.isArray(model.formats)
+            ? model.formats
+            : [];
           const abook = formats.find((f) => f.type === "abook");
           const ebook = formats.find((f) => f.type === "ebook");
           if (!abook && !ebook) continue;
@@ -569,10 +636,23 @@ export class StorytelClient {
           });
         }
 
-        if (results.length > 0) return results;
+        const next =
+          typeof data?.nextPageToken === "string" && data.nextPageToken
+            ? data.nextPageToken
+            : typeof data?.nextPage === "string" && data.nextPage
+              ? data.nextPage
+              : null;
+
+        if (results.length > 0) {
+          return { results, nextPageToken: next && next !== pageToken ? next : null };
+        }
       } catch (err) {
         if (err instanceof StorytelUnauthorizedError) throw err;
       }
+    }
+
+    if (pageToken) {
+      return { results: [], nextPageToken: null };
     }
 
     // Fallback to country-scoped web search
@@ -644,7 +724,7 @@ export class StorytelClient {
       // ignore fallback errors
     }
 
-    return results;
+    return { results, nextPageToken: null };
   }
 
   async getChapters(consumableId: string): Promise<BookChapter[]> {
@@ -715,6 +795,12 @@ export class StorytelClient {
       );
       const legacyLoc = legacyRes.headers.get("location");
       if (legacyLoc) return legacyLoc;
+    }
+
+    if (res.status === 429) {
+      throw new Error(
+        "Storytel hız sınırına takıldı (HTTP 429). Kısa bir süre bekleyip tekrar deneyin.",
+      );
     }
 
     throw new Error(

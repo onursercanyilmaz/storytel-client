@@ -58,6 +58,7 @@ export interface StorytelDesktopBridge {
   clearDesktopDownloads?: () => Promise<DesktopDownloadItem[]>;
   showItemInFolder?: (filePath: string) => Promise<boolean>;
   openPath?: (filePath: string) => Promise<boolean>;
+  selectDirectory?: () => Promise<string | null>;
   onMiniModeChange?: (cb: (isMini: boolean) => void) => () => void;
   onTrayCommand?: (cb: (cmd: "toggle-play" | "skip-back" | "skip-forward") => void) => () => void;
   onUpdateStatus?: (cb: (state: DesktopUpdateState) => void) => () => void;

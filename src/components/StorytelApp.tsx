@@ -38,6 +38,7 @@ import SearchView from "./SearchView";
 import VocabularyView from "./VocabularyView";
 import { DownloadsView, StatsView } from "./StatsAndDownloadsView";
 import { BulkDownloadModal } from "./BulkDownloadModal";
+import { COLLECTION_ICONS, CollectionIcon } from "./CollectionIcon";
 import DownloadToast from "./DownloadToast";
 import { formatDurationMs } from "@/lib/format";
 
@@ -102,6 +103,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
   const [searchNonce, setSearchNonce] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [showNewGroupModal, setShowNewGroupModal] = useState(false);
+  const [newGroupIcon, setNewGroupIcon] = useState("book");
 
   // Ctrl+K / Cmd+K focuses global search bar
   useEffect(() => {
@@ -125,9 +127,9 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
   }, []);
 
   const fetchBookshelf = useCallback(
-    async (silent = false) => {
+    async (silent = false, quiet = false) => {
       if (!silent) setLoading(true);
-      else setRefreshing(true);
+      else if (!quiet) setRefreshing(true);
       setError(null);
       try {
         const res = await fetch("/api/bookshelf");
@@ -374,15 +376,20 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
     const res = await fetch("/api/collections", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ name: newGroupName.trim(), color: newGroupColor }),
+      body: JSON.stringify({
+        name: newGroupName.trim(),
+        color: newGroupColor,
+        icon: newGroupIcon,
+      }),
     });
     if (res.ok) {
       const data = await res.json();
       setCollections((prev) => [...prev, data.collection]);
       setNewGroupName("");
+      setNewGroupIcon("book");
       setShowNewGroupModal(false);
       setNav({ type: "collection", id: data.collection.id });
-      showToast(`"${data.collection.name}" grubu oluşturuldu`);
+      showToast(`"${data.collection.name}" kitaplığı oluşturuldu`);
     }
   };
 
@@ -395,7 +402,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
       if (nav.type === "collection" && nav.id === id) {
         setNav({ type: "library" });
       }
-      showToast("Grup silindi");
+      showToast("Kitaplık silindi");
     }
   };
 
@@ -428,11 +435,13 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
       );
       showToast(
         isIn
-          ? `"${data.collection.name}" grubuna eklendi`
-          : `"${data.collection.name}" grubundan çıkarıldı`,
+          ? `"${data.collection.name}" kitaplığına eklendi`
+          : `"${data.collection.name}" kitaplığından çıkarıldı`,
       );
     }
   };
+
+  const shelfSyncTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   const handleAddToShelf = async (bookId: string) => {
     const res = await fetch("/api/bookshelf/add", {
@@ -441,8 +450,33 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
       body: JSON.stringify({ consumableId: bookId }),
     });
     if (res.ok) {
+      setBooks((prev) => {
+        if (prev.some((b) => b.id === bookId)) return prev;
+        return [
+          {
+            id: bookId,
+            abookId: null,
+            title: "",
+            authors: "",
+            narrators: "",
+            coverUrl: "",
+            category: "",
+            language: "",
+            languageName: "",
+            status: "will_consume",
+            durationMs: 0,
+            positionMs: 0,
+            progress: 0,
+            hasEbook: false,
+          },
+          ...prev,
+        ];
+      });
       showToast("Kitaplığa eklendi");
-      await fetchBookshelf(true);
+      if (shelfSyncTimerRef.current) clearTimeout(shelfSyncTimerRef.current);
+      shelfSyncTimerRef.current = setTimeout(() => {
+        void fetchBookshelf(true, true);
+      }, 1500);
     } else {
       const data = await res.json().catch(() => ({}));
       showToast(data.error || "Kitaplığa eklenemedi");
@@ -996,9 +1030,10 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
                       onClick={() => setNav({ type: "collection", id: col.id })}
                       className="pl-3 pr-2 py-1.5 flex items-center gap-1.5 cursor-pointer"
                     >
-                      <span
-                        className="w-2.5 h-2.5 rounded-full"
-                        style={{ backgroundColor: col.color }}
+                      <CollectionIcon
+                        icon={col.icon}
+                        color={isActive ? undefined : col.color}
+                        className="w-3.5 h-3.5"
                       />
                       {col.name} ({col.bookIds.length})
                     </button>
@@ -1032,6 +1067,25 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
             searchNonce={searchNonce}
             shelfBookIds={shelfBookIds}
             shelfBooks={books}
+            collections={collections}
+            onToggleCollection={async (collectionId, bookId) => {
+              if (!shelfBookIds.has(bookId)) {
+                await handleAddToShelf(bookId);
+              }
+              await handleToggleBookInCollection(collectionId, bookId);
+            }}
+            onCreateCollection={async (name) => {
+              const res = await fetch("/api/collections", {
+                method: "POST",
+                headers: { "Content-Type": "application/json" },
+                body: JSON.stringify({ name, color: "#FF5500" }),
+              });
+              if (res.ok) {
+                const data = await res.json();
+                setCollections((prev) => [...prev, data.collection]);
+                showToast(`"${data.collection.name}" koleksiyonu oluşturuldu`);
+              }
+            }}
             onSearchQuery={(q) => {
               setGlobalSearch(q);
               setSearchSubmitQuery(q.trim());
@@ -1074,7 +1128,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
               {nav.type === "favorites"
                 ? "Henüz beğendiğin bir kitap yok."
                 : nav.type === "collection"
-                  ? "Bu grupta henüz kitap yok. Kitap detayına tıklayıp bu gruba ekleyebilirsin."
+                  ? "Bu kitaplıkta henüz kitap yok. Kitap detayına tıklayıp bu kitaplığa ekleyebilirsin."
                   : "Gösterilecek kitap bulunamadı."}
             </p>
           </div>
@@ -1303,7 +1357,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
           >
             <div className="flex items-center justify-between">
               <h3 className="font-serif-st text-lg font-bold st-ink">
-                Yeni Grup Oluştur
+                Yeni Kitaplık Oluştur
               </h3>
               <button
                 type="button"
@@ -1321,13 +1375,39 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
               maxLength={60}
               value={newGroupName}
               onChange={(e) => setNewGroupName(e.target.value)}
-              placeholder="Örn: Uyurken Dinlediklerim, Bilim Kurgu..."
+              placeholder="Örn: AI, Software, Want to read..."
               className="w-full px-4 py-3 rounded-2xl st-bg border st-border text-sm st-ink placeholder:text-[#9A938A] focus:outline-none focus:border-[#FF5500]"
             />
 
             <div>
               <div className="text-xs font-semibold st-muted mb-2">
-                Grup Rengi
+                Kitaplık Simgesi
+              </div>
+              <div className="grid grid-cols-6 gap-2">
+                {COLLECTION_ICONS.map(({ id, label, Icon }) => {
+                  const active = newGroupIcon === id;
+                  return (
+                    <button
+                      key={id}
+                      type="button"
+                      title={label}
+                      onClick={() => setNewGroupIcon(id)}
+                      className={`p-2 rounded-xl border flex items-center justify-center transition cursor-pointer ${
+                        active
+                          ? "st-accent-soft border-[#FF5500] text-[#FF5500]"
+                          : "st-bg st-border st-muted hover:st-ink"
+                      }`}
+                    >
+                      <Icon className="w-4 h-4" />
+                    </button>
+                  );
+                })}
+              </div>
+            </div>
+
+            <div>
+              <div className="text-xs font-semibold st-muted mb-2">
+                Kitaplık Rengi
               </div>
               <div className="flex items-center gap-2">
                 {GROUP_COLORS.map((color) => (

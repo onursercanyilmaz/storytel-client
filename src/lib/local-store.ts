@@ -148,6 +148,51 @@ export function createCollection(
   return collection;
 }
 
+export function syncRemoteCollections(
+  remoteLists: Array<{ id: string; name: string; bookIds: string[] }>,
+  profileId?: string,
+): CustomCollection[] {
+  if (!remoteLists || remoteLists.length === 0) {
+    return getLibraryMeta(profileId).collections;
+  }
+  const p = getScopedMetaPath(profileId);
+  const meta = getLibraryMeta(profileId);
+  let changed = false;
+
+  for (const remote of remoteLists) {
+    const cleanName = remote.name.trim();
+    if (!cleanName) continue;
+    let target = meta.collections.find(
+      (c) =>
+        c.id === `storytel:${remote.id}` ||
+        c.name.toLowerCase() === cleanName.toLowerCase(),
+    );
+    if (!target) {
+      target = {
+        id: `storytel:${remote.id}`,
+        name: cleanName,
+        color: "#ff5a1f",
+        icon: "folder",
+        bookIds: Array.from(new Set(remote.bookIds)),
+        createdAt: new Date().toISOString(),
+      };
+      meta.collections.push(target);
+      changed = true;
+    } else {
+      const merged = new Set([...target.bookIds, ...remote.bookIds]);
+      if (merged.size !== target.bookIds.length) {
+        target.bookIds = Array.from(merged);
+        changed = true;
+      }
+    }
+  }
+
+  if (changed) {
+    writeJson(p, meta);
+  }
+  return meta.collections;
+}
+
 export function updateCollection(
   id: string,
   patch: {

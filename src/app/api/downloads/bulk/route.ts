@@ -5,7 +5,14 @@ import {
   type BulkQueueBookInput,
   enqueueBulkDownloads,
   isValidBookId,
+  saveDownloadSettings,
 } from "@/lib/downloads";
+import {
+  getValidDriveAccessToken,
+  listAllDriveUploadedFiles,
+  setDriveFolderName,
+} from "@/lib/gdrive";
+import type { DownloadDestination } from "@/lib/storytel/types";
 
 export async function POST(request: Request) {
   const auth = await requireStorytelClient();
@@ -16,6 +23,10 @@ export async function POST(request: Request) {
       books?: BulkQueueBookInput[];
       formats?: BulkFormatChoice;
       concurrency?: number;
+      destination?: DownloadDestination;
+      customDownloadsDir?: string;
+      organizeByBookFolder?: boolean;
+      driveFolderName?: string;
     };
 
     const books = Array.isArray(body.books)
@@ -33,12 +44,38 @@ export async function POST(request: Request) {
       body.formats === "epub" || body.formats === "both"
         ? body.formats
         : "mp3";
+    const destination: DownloadDestination =
+      body.destination === "gdrive" ? "gdrive" : "local";
+
+    if (
+      body.customDownloadsDir !== undefined ||
+      typeof body.organizeByBookFolder === "boolean"
+    ) {
+      saveDownloadSettings({
+        customDownloadsDir: body.customDownloadsDir,
+        organizeByBookFolder: body.organizeByBookFolder,
+      });
+    }
+
+    if (destination === "gdrive" && typeof body.driveFolderName === "string" && body.driveFolderName.trim()) {
+      setDriveFolderName(body.driveFolderName);
+    }
+
+    let existingDriveFiles:
+      | Map<string, { id: string; name: string; size: number }>
+      | undefined;
+    if (destination === "gdrive") {
+      const token = await getValidDriveAccessToken();
+      existingDriveFiles = await listAllDriveUploadedFiles(token);
+    }
 
     const result = enqueueBulkDownloads(
       books,
       formats,
       auth.client,
       body.concurrency,
+      destination,
+      existingDriveFiles,
     );
 
     return NextResponse.json({

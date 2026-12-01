@@ -6,6 +6,7 @@ import {
   BarChart3,
   CheckCircle2,
   Clock,
+  Cloud,
   Download,
   ExternalLink,
   FileText,
@@ -50,7 +51,25 @@ export function DownloadsView({
   const [localBooks, setLocalBooks] = useState<LocalAudiobook[]>([]);
   const [uploadingLocal, setUploadingLocal] = useState(false);
   const localInputRef = useRef<HTMLInputElement | null>(null);
+  const prevFilesCountRef = useRef<number | null>(null);
   const [loading, setLoading] = useState(true);
+  const [driveStatus, setDriveStatus] = useState<{
+    configured: boolean;
+    connected: boolean;
+    clientId?: string;
+    email?: string;
+    folderName: string;
+  } | null>(null);
+  const [driveSetupOpen, setDriveSetupOpen] = useState(false);
+  const [driveClientId, setDriveClientId] = useState("");
+  const [driveClientSecret, setDriveClientSecret] = useState("");
+  const [driveFolderName, setDriveFolderName] = useState("Storytel Client");
+  const [driveBusy, setDriveBusy] = useState(false);
+  const [driveError, setDriveError] = useState<string | null>(null);
+  const [pathEditorOpen, setPathEditorOpen] = useState(false);
+  const [customDirInput, setCustomDirInput] = useState("");
+  const [organizeByBookFolder, setOrganizeByBookFolder] = useState(true);
+  const [savingPath, setSavingPath] = useState(false);
 
   const load = async () => {
     try {
@@ -60,13 +79,31 @@ export function DownloadsView({
       ]);
       if (dlRes.ok) {
         const data = await dlRes.json();
-        setFiles(data.files || []);
+        const nextFiles: DownloadEntry[] = data.files || [];
+        if (
+          prevFilesCountRef.current !== null &&
+          nextFiles.length !== prevFilesCountRef.current
+        ) {
+          onChanged();
+        }
+        prevFilesCountRef.current = nextFiles.length;
+        setFiles(nextFiles);
         setQueue(data.queue || data.active || []);
         if (typeof data.concurrency === "number") {
           setConcurrency(data.concurrency);
         }
         setTotalBytes(data.totalBytes || 0);
         if (data.downloadsDir) setDownloadsDir(data.downloadsDir);
+        if (data.settings) {
+          setCustomDirInput((prev) =>
+            pathEditorOpen ? prev : data.settings.customDownloadsDir || "",
+          );
+          setOrganizeByBookFolder(
+            typeof data.settings.organizeByBookFolder === "boolean"
+              ? data.settings.organizeByBookFolder
+              : true,
+          );
+        }
       }
       if (locRes.ok) {
         const lData = await locRes.json();
@@ -97,9 +134,38 @@ export function DownloadsView({
     await load();
   };
 
+  const loadDriveStatus = async () => {
+    try {
+      const res = await fetch("/api/gdrive/status");
+      if (res.ok) {
+        const data = await res.json();
+        setDriveStatus(data);
+        if (data.clientId && !driveClientId) setDriveClientId(data.clientId);
+        if (data.folderName) setDriveFolderName(data.folderName);
+      }
+    } catch {
+      // ignore
+    }
+  };
+
   useEffect(() => {
     void load();
+    void loadDriveStatus();
     const interval = setInterval(() => void load(), 2500);
+
+    const onMessage = (ev: MessageEvent) => {
+      if (ev.origin !== window.location.origin) return;
+      if (ev.data?.type === "storytel-gdrive-auth") {
+        void loadDriveStatus();
+        if (ev.data.ok) {
+          setDriveSetupOpen(false);
+          setDriveError(null);
+        } else {
+          setDriveError(ev.data.message || "Google Drive bağlantısı başarısız.");
+        }
+      }
+    };
+    window.addEventListener("message", onMessage);
 
     const bridge = typeof window !== "undefined" ? window.storytelDesktop : undefined;
     const loadFileDownloads = () => {
@@ -132,6 +198,7 @@ export function DownloadsView({
     return () => {
       clearInterval(interval);
       unsubDl?.();
+      window.removeEventListener("message", onMessage);
       window.removeEventListener("web-downloads-updated", loadFileDownloads);
     };
   }, []);
@@ -186,32 +253,276 @@ export function DownloadsView({
 
   return (
     <div className="space-y-6">
-      <div className="flex flex-wrap items-center justify-between gap-3 p-5 rounded-3xl st-surface border st-border shadow-sm">
-        <div className="flex items-center gap-3.5 min-w-0">
-          <div className="w-11 h-11 rounded-2xl st-accent-soft text-[#FF5500] flex items-center justify-center shrink-0">
-            <HardDrive className="w-5 h-5" />
-          </div>
-          <div className="min-w-0">
-            <div className="text-sm font-bold st-ink">Çevrimdışı Depolama</div>
-            <div className="text-xs st-muted">
-              {files.length} kitap indirildi · Toplam {formatBytes(totalBytes)}
+      <div className="p-5 rounded-3xl st-surface border st-border shadow-sm space-y-3">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div className="w-11 h-11 rounded-2xl st-accent-soft text-[#FF5500] flex items-center justify-center shrink-0">
+              <HardDrive className="w-5 h-5" />
             </div>
-            {downloadsDir && (
-              <div className="text-[11px] st-muted font-mono truncate mt-0.5" title={downloadsDir}>
-                Konum: {downloadsDir}
+            <div className="min-w-0">
+              <div className="text-sm font-bold st-ink">Çevrimdışı Depolama</div>
+              <div className="text-xs st-muted">
+                {files.length} kitap indirildi · Toplam {formatBytes(totalBytes)}
               </div>
+              {downloadsDir && (
+                <div className="text-[11px] st-muted font-mono truncate mt-0.5" title={downloadsDir}>
+                  Konum: {downloadsDir} {organizeByBookFolder ? "(Kitap klasörlü)" : ""}
+                </div>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => setPathEditorOpen((v) => !v)}
+              className="px-3.5 py-2 rounded-full st-surface-alt text-xs font-semibold st-ink hover:text-[#FF5500] cursor-pointer"
+            >
+              {pathEditorOpen ? "Kapat" : "Konumu Değiştir"}
+            </button>
+            {isElectronApp && downloadsDir && (
+              <button
+                type="button"
+                onClick={() => void window.storytelDesktop?.showItemInFolder?.(downloadsDir)}
+                className="px-3.5 py-2 rounded-full st-surface-alt text-xs font-semibold st-ink hover:text-[#FF5500] flex items-center gap-1.5 cursor-pointer"
+              >
+                <FolderOpen className="w-4 h-4" />
+                <span>Klasörü Aç</span>
+              </button>
             )}
           </div>
         </div>
-        {isElectronApp && downloadsDir && (
-          <button
-            type="button"
-            onClick={() => void window.storytelDesktop?.showItemInFolder?.(downloadsDir)}
-            className="px-3.5 py-2 rounded-full st-surface-alt text-xs font-semibold st-ink hover:text-[#FF5500] flex items-center gap-1.5 cursor-pointer shrink-0"
-          >
-            <FolderOpen className="w-4 h-4" />
-            <span>Klasörü Aç</span>
-          </button>
+
+        {pathEditorOpen && (
+          <div className="pt-3 border-t st-border space-y-2.5">
+            <div className="flex items-center gap-2">
+              <input
+                type="text"
+                value={customDirInput}
+                onChange={(e) => setCustomDirInput(e.target.value)}
+                placeholder="Özel klasör yolu (boş bırakılırsa varsayılan)"
+                className="flex-1 min-w-0 px-3 py-2 rounded-xl st-surface-alt border st-border text-xs font-mono st-ink outline-none focus:border-[#FF5500]"
+              />
+              {typeof window !== "undefined" &&
+                window.storytelDesktop?.selectDirectory && (
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      const chosen =
+                        await window.storytelDesktop?.selectDirectory?.();
+                      if (chosen) setCustomDirInput(chosen);
+                    }}
+                    className="px-3 py-2 rounded-xl st-surface-alt border st-border text-xs font-semibold st-ink hover:border-[#FF5500] cursor-pointer shrink-0"
+                  >
+                    Gözat
+                  </button>
+                )}
+            </div>
+            <div className="flex flex-wrap items-center justify-between gap-2">
+              <label className="flex items-center gap-2 text-xs st-ink cursor-pointer select-none">
+                <input
+                  type="checkbox"
+                  checked={organizeByBookFolder}
+                  onChange={(e) => setOrganizeByBookFolder(e.target.checked)}
+                  className="accent-[#FF5500] w-3.5 h-3.5 rounded"
+                />
+                <span>Her kitap için kendi adında alt klasör oluştur (MP3 + EPUB)</span>
+              </label>
+              <button
+                type="button"
+                disabled={savingPath}
+                onClick={async () => {
+                  setSavingPath(true);
+                  try {
+                    const res = await fetch("/api/downloads/settings", {
+                      method: "PATCH",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        customDownloadsDir: customDirInput.trim(),
+                        organizeByBookFolder,
+                      }),
+                    });
+                    if (res.ok) {
+                      setPathEditorOpen(false);
+                      await load();
+                    }
+                  } finally {
+                    setSavingPath(false);
+                  }
+                }}
+                className="px-4 py-1.5 rounded-full st-accent-bg text-white text-xs font-bold disabled:opacity-50 cursor-pointer"
+              >
+                {savingPath ? "Kaydediliyor..." : "Kaydet"}
+              </button>
+            </div>
+          </div>
+        )}
+      </div>
+
+      {/* Google Drive Integration Card */}
+      <div className="p-5 rounded-3xl st-surface border st-border shadow-sm space-y-4">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3.5 min-w-0">
+            <div
+              className={`w-11 h-11 rounded-2xl flex items-center justify-center shrink-0 ${
+                driveStatus?.connected
+                  ? "bg-emerald-500/15 text-emerald-500"
+                  : "st-surface-alt st-muted"
+              }`}
+            >
+              <Cloud className="w-5 h-5" />
+            </div>
+            <div className="min-w-0">
+              <div className="flex items-center gap-2">
+                <span className="text-sm font-bold st-ink">Google Drive</span>
+                {driveStatus?.connected && (
+                  <span className="px-2 py-0.5 rounded-full bg-emerald-500/15 text-emerald-500 text-[10px] font-bold">
+                    Bağlı
+                  </span>
+                )}
+              </div>
+              <div className="text-xs st-muted truncate">
+                {driveStatus?.connected
+                  ? `${driveStatus.email || "Hesap bağlı"} · Klasör: ${driveStatus.folderName}`
+                  : "Kitapları PC'ye indirmeden doğrudan Google Drive'a stream olarak yükleyin."}
+              </div>
+            </div>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {driveStatus?.connected ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() => setDriveSetupOpen((v) => !v)}
+                  className="px-3.5 py-2 rounded-full st-surface-alt text-xs font-semibold st-ink hover:text-[#FF5500] cursor-pointer"
+                >
+                  {driveSetupOpen ? "Gizle" : "Ayarlar"}
+                </button>
+                <button
+                  type="button"
+                  disabled={driveBusy}
+                  onClick={async () => {
+                    setDriveBusy(true);
+                    try {
+                      await fetch("/api/gdrive/disconnect", { method: "DELETE" });
+                      await loadDriveStatus();
+                    } finally {
+                      setDriveBusy(false);
+                    }
+                  }}
+                  className="px-3.5 py-2 rounded-full bg-red-500/10 text-red-500 text-xs font-semibold hover:bg-red-500/20 cursor-pointer"
+                >
+                  Bağlantıyı Kes
+                </button>
+              </>
+            ) : (
+              <button
+                type="button"
+                onClick={() => setDriveSetupOpen((v) => !v)}
+                className="px-4 py-2 rounded-full st-accent-bg text-white text-xs font-bold cursor-pointer"
+              >
+                {driveSetupOpen ? "Kapat" : "Google Drive Bağla"}
+              </button>
+            )}
+          </div>
+        </div>
+
+        {driveSetupOpen && (
+          <div className="pt-3 border-t st-border space-y-3">
+            <div className="text-xs st-muted space-y-1">
+              <p>
+                Google Cloud Console → <strong>APIs &amp; Services → Credentials</strong>{" "}
+                üzerinden bir <strong>OAuth 2.0 Client ID (Web application)</strong>{" "}
+                oluşturup aşağıdaki Redirect URI&apos;yi ekleyin:
+              </p>
+              <div className="px-3 py-1.5 rounded-xl st-surface-alt font-mono text-[11px] st-ink select-all">
+                {typeof window !== "undefined"
+                  ? `${window.location.origin}/api/gdrive/callback`
+                  : "http://127.0.0.1:3000/api/gdrive/callback"}
+              </div>
+            </div>
+
+            <div className="grid sm:grid-cols-3 gap-2.5">
+              <input
+                type="text"
+                name="gdrive-client-id"
+                autoComplete="off"
+                data-lpignore="true"
+                value={driveClientId}
+                onChange={(e) => setDriveClientId(e.target.value)}
+                placeholder="Google OAuth Client ID (...apps.googleusercontent.com)"
+                className="px-3 py-2 rounded-xl st-surface-alt border st-border text-xs st-ink outline-none focus:border-[#FF5500]"
+              />
+              <input
+                type="password"
+                name="gdrive-client-secret"
+                autoComplete="new-password"
+                data-lpignore="true"
+                value={driveClientSecret}
+                onChange={(e) => setDriveClientSecret(e.target.value)}
+                placeholder="Client Secret (GOCSPX-...)"
+                className="px-3 py-2 rounded-xl st-surface-alt border st-border text-xs st-ink outline-none focus:border-[#FF5500]"
+              />
+              <input
+                type="text"
+                name="gdrive-folder-name"
+                autoComplete="off"
+                value={driveFolderName}
+                onChange={(e) => setDriveFolderName(e.target.value)}
+                placeholder="Hedef Klasör (Storytel Client)"
+                className="px-3 py-2 rounded-xl st-surface-alt border st-border text-xs st-ink outline-none focus:border-[#FF5500]"
+              />
+            </div>
+
+            {driveError && (
+              <div className="p-2.5 rounded-xl bg-red-500/10 border border-red-500/30 text-xs text-red-500">
+                {driveError}
+              </div>
+            )}
+
+            <div className="flex items-center justify-end gap-2">
+              <button
+                type="button"
+                disabled={driveBusy || !driveClientId.trim()}
+                onClick={async () => {
+                  setDriveBusy(true);
+                  setDriveError(null);
+                  try {
+                    const res = await fetch("/api/gdrive/config", {
+                      method: "POST",
+                      headers: { "Content-Type": "application/json" },
+                      body: JSON.stringify({
+                        clientId: driveClientId.trim(),
+                        clientSecret: driveClientSecret.trim() || undefined,
+                        folderName: driveFolderName.trim() || "Storytel Client",
+                        startAuth: true,
+                      }),
+                    });
+                    const data = await res.json();
+                    if (!res.ok) {
+                      throw new Error(data.error || "Yapılandırma kaydedilemedi.");
+                    }
+                    await loadDriveStatus();
+                    if (data.authUrl) {
+                      window.open(
+                        data.authUrl,
+                        "storytel-gdrive-oauth",
+                        "width=540,height=680",
+                      );
+                    }
+                  } catch (err: any) {
+                    setDriveError(err?.message || "Hata oluştu.");
+                  } finally {
+                    setDriveBusy(false);
+                  }
+                }}
+                className="px-4 py-2 rounded-full st-accent-bg text-white text-xs font-bold disabled:opacity-50 cursor-pointer flex items-center gap-1.5"
+              >
+                {driveBusy && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                <span>Kaydet ve Google ile Bağlan</span>
+              </button>
+            </div>
+          </div>
         )}
       </div>
 
@@ -322,6 +633,13 @@ export function DownloadsView({
         const doneCount = queue.filter(
           (q) => q.status === "completed" || q.status === "skipped",
         ).length;
+        const clearableCount = queue.filter(
+          (q) =>
+            q.status === "completed" ||
+            q.status === "skipped" ||
+            q.status === "error" ||
+            q.status === "cancelled",
+        ).length;
         const totalSpeed = downloadingItems.reduce(
           (acc, q) => acc + (q.speedBps || 0),
           0,
@@ -390,7 +708,7 @@ export function DownloadsView({
                   </button>
                 )}
 
-                {doneCount > 0 && (
+                {clearableCount > 0 && (
                   <button
                     type="button"
                     onClick={() => void handleCancelQueueItem()}
@@ -421,6 +739,11 @@ export function DownloadsView({
                         <span className="px-1.5 py-0.5 rounded bg-[#FF5500]/15 text-[#FF5500] text-[10px] font-bold uppercase shrink-0">
                           {dl.format || "mp3"}
                         </span>
+                        {dl.destination === "gdrive" && (
+                          <span className="px-1.5 py-0.5 rounded bg-emerald-500/15 text-emerald-500 text-[10px] font-bold uppercase shrink-0">
+                            Drive
+                          </span>
+                        )}
                         <span className="font-bold st-ink truncate">
                           {dl.title}
                         </span>
@@ -739,6 +1062,8 @@ export function StatsView({
     URL.revokeObjectURL(url);
   };
 
+  const [importMode, setImportMode] = useState<"merge" | "replace">("merge");
+
   const handleImportBackup = async (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0];
     if (!file) return;
@@ -748,10 +1073,14 @@ export function StatsView({
       const res = await fetch("/api/backup", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify(json),
+        body: JSON.stringify({ ...json, mode: importMode }),
       });
       if (res.ok) {
-        setBackupMsg("Yedek başarıyla geri yüklendi! Sayfa yenileniyor...");
+        setBackupMsg(
+          importMode === "merge"
+            ? "Mevcut veriler korunarak yedek birleştirildi! Sayfa yenileniyor..."
+            : "Yedek başarıyla geri yüklendi! Sayfa yenileniyor...",
+        );
         setTimeout(() => window.location.reload(), 1000);
       } else {
         setBackupMsg("Geçersiz yedek dosyası.");
@@ -979,11 +1308,25 @@ export function StatsView({
           </button>
           <button
             type="button"
-            onClick={() => backupInputRef.current?.click()}
+            onClick={() => {
+              setImportMode("merge");
+              backupInputRef.current?.click();
+            }}
             className="px-4 py-2 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
           >
             <Upload className="w-3.5 h-3.5" />
-            Yedek Yükle
+            Birleştirerek İçe Aktar
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              setImportMode("replace");
+              backupInputRef.current?.click();
+            }}
+            className="px-3.5 py-2 rounded-full st-bg border st-border hover:border-red-500 text-xs font-semibold st-muted hover:text-red-500 cursor-pointer"
+            title="Mevcut verilerin üzerine yazar"
+          >
+            Üzerine Yaz
           </button>
         </div>
       </div>

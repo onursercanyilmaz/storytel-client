@@ -1,6 +1,10 @@
 import { NextResponse } from "next/server";
 import { handleApiError, requireStorytelClient } from "@/lib/api-helpers";
-import { getAllProfilePositions, getLibraryMeta } from "@/lib/local-store";
+import {
+  getAllProfilePositions,
+  getLibraryMeta,
+  syncRemoteCollections,
+} from "@/lib/local-store";
 import { getActiveProfile } from "@/lib/profiles";
 import { listDownloads } from "@/lib/downloads";
 
@@ -11,7 +15,13 @@ export async function GET() {
   try {
     const activeProfile = getActiveProfile();
     const isMain = activeProfile.isMain;
-    const books = await auth.client.getBookshelf();
+    const [books, remoteLists] = await Promise.all([
+      auth.client.getBookshelf(),
+      isMain ? auth.client.getCustomLists().catch(() => []) : Promise.resolve([]),
+    ]);
+    if (isMain && remoteLists.length > 0) {
+      syncRemoteCollections(remoteLists);
+    }
     const meta = getLibraryMeta();
     const downloads = listDownloads();
     const positions = getAllProfilePositions();

@@ -14,6 +14,7 @@ contextBridge.exposeInMainWorld("storytelDesktop", {
   clearDesktopDownloads: () => ipcRenderer.invoke("desktop:clear-downloads"),
   showItemInFolder: (filePath) => ipcRenderer.invoke("desktop:show-in-folder", filePath),
   openPath: (filePath) => ipcRenderer.invoke("desktop:open-path", filePath),
+  selectDirectory: () => ipcRenderer.invoke("desktop:select-directory"),
   onMiniModeChange: (callback) => {
     const handler = (_event, isMini) => callback(Boolean(isMini));
     ipcRenderer.on("desktop:mini-mode-changed", handler);

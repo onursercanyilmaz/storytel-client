@@ -27,6 +27,7 @@ import type {
 } from "@/lib/storytel/types";
 import { usePlayer } from "./PlayerContext";
 import { usePreferences } from "./PreferencesContext";
+import { CollectionIcon } from "./CollectionIcon";
 import BookNotesPanel from "./BookNotesPanel";
 import {
   formatBytes,
@@ -537,14 +538,18 @@ export default function BookDetailModal({
           </div>
         </div>
 
-        {/* Custom Groups */}
-        {collections.length > 0 && (
-          <div className="px-6 py-3 border-b st-border flex items-center gap-2 flex-wrap">
-            <span className="text-xs font-semibold st-muted flex items-center gap-1 mr-1">
-              <FolderPlus className="w-3.5 h-3.5" />
-              Gruplarım:
+        {/* Custom Libraries */}
+        <div className="px-6 py-3 border-b st-border flex items-center gap-2 flex-wrap">
+          <span className="text-xs font-semibold st-muted flex items-center gap-1 mr-1">
+            <FolderPlus className="w-3.5 h-3.5" />
+            Kitaplığa Ekle:
+          </span>
+          {collections.length === 0 ? (
+            <span className="text-xs st-muted">
+              Henüz özel kitaplık oluşturulmadı.
             </span>
-            {collections.map((col) => {
+          ) : (
+            collections.map((col) => {
               const assigned = col.bookIds.includes(bookId);
               return (
                 <button
@@ -557,17 +562,18 @@ export default function BookDetailModal({
                       : "st-bg st-border st-muted hover:st-ink"
                   }`}
                 >
-                  <span
-                    className="w-2 h-2 rounded-full"
-                    style={{ backgroundColor: col.color }}
+                  <CollectionIcon
+                    icon={col.icon}
+                    color={assigned ? undefined : col.color}
+                    className="w-3.5 h-3.5"
                   />
-                  {col.name}
+                  <span>{col.name}</span>
                   {assigned && <Check className="w-3 h-3" />}
                 </button>
               );
-            })}
-          </div>
-        )}
+            })
+          )}
+        </div>
 
         {/* Tabs */}
         <div className="px-6 pt-3 border-b st-border flex gap-6 text-xs font-bold">
