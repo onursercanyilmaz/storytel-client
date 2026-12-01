@@ -100,6 +100,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
   } | null>(null);
   const [globalSearch, setGlobalSearch] = useState("");
   const [searchSubmitQuery, setSearchSubmitQuery] = useState("");
+  const [searchCategoryMode, setSearchCategoryMode] = useState(false);
   const [searchNonce, setSearchNonce] = useState(0);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
   const [showNewGroupModal, setShowNewGroupModal] = useState(false);
@@ -172,6 +173,9 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
   // --- URL Routing & Hash State Persistence (English-compatible routes) ---
   const isSyncingFromUrlRef = useRef(false);
 
+  const booksRef = useRef(books);
+  booksRef.current = books;
+
   // 1. Parse URL hash on mount and on 'hashchange'
   const parseUrlState = useCallback(() => {
     if (typeof window === "undefined") return;
@@ -187,7 +191,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
     if (route === "read-listen") {
       const id = params.get("id");
       if (id) {
-        const found = books.find((b) => b.id === id);
+        const found = booksRef.current.find((b) => b.id === id);
         if (found) {
           setReadListenBook(found);
         } else {
@@ -267,7 +271,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
     setTimeout(() => {
       isSyncingFromUrlRef.current = false;
     }, 100);
-  }, [books]);
+  }, []);
 
   // Initial parse on load and hash change listener
   useEffect(() => {
@@ -567,6 +571,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
               e.preventDefault();
               if (!globalSearch.trim()) return;
               setSearchSubmitQuery(globalSearch.trim());
+              setSearchCategoryMode(false);
               setSearchNonce((n) => n + 1);
               setNav({ type: "search" });
             }}
@@ -1065,6 +1070,7 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
           <SearchView
             query={searchSubmitQuery}
             searchNonce={searchNonce}
+            categoryMode={searchCategoryMode}
             shelfBookIds={shelfBookIds}
             shelfBooks={books}
             collections={collections}
@@ -1083,12 +1089,50 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
               if (res.ok) {
                 const data = await res.json();
                 setCollections((prev) => [...prev, data.collection]);
-                showToast(`"${data.collection.name}" koleksiyonu oluşturuldu`);
+                showToast(`"${data.collection.name}" kitaplığı oluşturuldu`);
               }
             }}
-            onSearchQuery={(q) => {
+            onBulkAddToLibrary={async (bookIds, collectionId) => {
+              let addedShelfCount = 0;
+              for (const bid of bookIds) {
+                if (!shelfBookIds.has(bid)) {
+                  const res = await fetch("/api/bookshelf/add", {
+                    method: "POST",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ consumableId: bid }),
+                  }).catch(() => null);
+                  if (res?.ok) addedShelfCount += 1;
+                }
+              }
+              if (collectionId) {
+                const colRes = await fetch(
+                  `/api/collections/${encodeURIComponent(collectionId)}`,
+                  {
+                    method: "PATCH",
+                    headers: { "Content-Type": "application/json" },
+                    body: JSON.stringify({ addBookIds: bookIds }),
+                  },
+                );
+                if (colRes.ok) {
+                  const data = await colRes.json();
+                  setCollections((prev) =>
+                    prev.map((c) =>
+                      c.id === collectionId ? data.collection : c,
+                    ),
+                  );
+                }
+              }
+              void fetchBookshelf(true, true);
+              showToast(
+                collectionId
+                  ? `${bookIds.length} kitap seçili kitaplığa eklendi`
+                  : `${addedShelfCount || bookIds.length} kitap kitaplığa eklendi`,
+              );
+            }}
+            onSearchQuery={(q, isCategory) => {
               setGlobalSearch(q);
               setSearchSubmitQuery(q.trim());
+              setSearchCategoryMode(Boolean(isCategory));
               setSearchNonce((n) => n + 1);
               setNav({ type: "search" });
             }}
@@ -1332,6 +1376,14 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
           onAddToShelf={handleAddToShelf}
           onRemoveFromShelf={handleRemoveFromShelf}
           onDownloadChange={() => void fetchBookshelf(true)}
+          onSearchCategory={(cat) => {
+            setDetailBookId(null);
+            setGlobalSearch(cat);
+            setSearchSubmitQuery(cat);
+            setSearchCategoryMode(true);
+            setSearchNonce((n) => n + 1);
+            setNav({ type: "search" });
+          }}
         />
       )}
 

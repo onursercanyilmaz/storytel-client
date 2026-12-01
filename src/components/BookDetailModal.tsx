@@ -47,6 +47,7 @@ interface BookDetailModalProps {
   onAddToShelf: (bookId: string) => Promise<void>;
   onRemoveFromShelf: (bookId: string) => Promise<void>;
   onDownloadChange: () => void;
+  onSearchCategory?: (category: string) => void;
 }
 
 export default function BookDetailModal({
@@ -60,6 +61,7 @@ export default function BookDetailModal({
   onAddToShelf,
   onRemoveFromShelf,
   onDownloadChange,
+  onSearchCategory,
 }: BookDetailModalProps) {
   const { t, lang } = usePreferences();
   const {
@@ -331,11 +333,23 @@ export default function BookDetailModal({
                   {formatDurationMs(durationMs)}
                 </span>
               )}
-              {(detail?.category || shelfBook?.category) && (
-                <span className="px-2.5 py-1 rounded-full st-surface border st-border st-muted font-medium">
-                  {detail?.category || shelfBook?.category}
-                </span>
-              )}
+              {(detail?.category || shelfBook?.category) && (() => {
+                const cat = (detail?.category || shelfBook?.category || "").trim();
+                return onSearchCategory ? (
+                  <button
+                    type="button"
+                    onClick={() => onSearchCategory(cat)}
+                    className="px-2.5 py-1 rounded-full st-surface border st-border st-muted hover:border-[#FF5500] hover:text-[#FF5500] font-medium transition cursor-pointer"
+                    title="Bu kategorideki kitapları ara"
+                  >
+                    {cat}
+                  </button>
+                ) : (
+                  <span className="px-2.5 py-1 rounded-full st-surface border st-border st-muted font-medium">
+                    {cat}
+                  </span>
+                );
+              })()}
               {(detail?.language || shelfBook?.language) && (
                 <span className="px-2.5 py-1 rounded-full st-surface border st-border st-muted font-medium">
                   {getLanguageLabel(

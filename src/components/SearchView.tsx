@@ -4,6 +4,7 @@ import React, { useCallback, useEffect, useMemo, useState } from "react";
 import {
   BookOpen,
   Check,
+  CheckSquare,
   FolderPlus,
   Headphones,
   Loader2,
@@ -26,12 +27,14 @@ import { CollectionIcon } from "./CollectionIcon";
 interface SearchViewProps {
   query: string;
   searchNonce: number;
+  categoryMode?: boolean;
   shelfBookIds: Set<string>;
   shelfBooks?: BookshelfBook[];
   collections?: CustomCollection[];
   onToggleCollection?: (collectionId: string, bookId: string) => Promise<void>;
   onCreateCollection?: (name: string) => Promise<void>;
-  onSearchQuery?: (q: string) => void;
+  onBulkAddToLibrary?: (bookIds: string[], collectionId?: string) => Promise<void>;
+  onSearchQuery?: (q: string, isCategory?: boolean) => void;
   onAddToShelf: (bookId: string) => Promise<void>;
   onOpenDetail: (bookId: string) => void;
   onOpenReadListen: (book: BookshelfBook) => void;
@@ -60,11 +63,13 @@ function searchBookToShelfBook(book: SearchResultBook): BookshelfBook {
 export default function SearchView({
   query,
   searchNonce,
+  categoryMode = false,
   shelfBookIds,
   shelfBooks,
   collections = [],
   onToggleCollection,
   onCreateCollection,
+  onBulkAddToLibrary,
   onSearchQuery,
   onAddToShelf,
   onOpenDetail,
@@ -84,6 +89,10 @@ export default function SearchView({
   const [newColOpen, setNewColOpen] = useState(false);
   const [newColName, setNewColName] = useState("");
   const [creatingCol, setCreatingCol] = useState(false);
+  const [selectMode, setSelectMode] = useState(false);
+  const [checkedIds, setCheckedIds] = useState<Set<string>>(new Set());
+  const [bulkAdding, setBulkAdding] = useState(false);
+  const [bulkTargetColId, setBulkTargetColId] = useState<string>("");
   const [detailFormats, setDetailFormats] = useState<
     Record<
       string,
@@ -137,6 +146,7 @@ export default function SearchView({
   const [durationFilter, setDurationFilter] = useState<
     "all" | "short" | "medium" | "long"
   >("all");
+  const [categoryFilter, setCategoryFilter] = useState<string>("all");
   const [sortBy, setSortBy] = useState<
     "relevant" | "duration_asc" | "duration_desc"
   >("relevant");
@@ -155,8 +165,11 @@ export default function SearchView({
     setLangFilter("all");
     setFormatFilter("all");
     setDurationFilter("all");
+    setCategoryFilter("all");
 
-    fetch(`/api/search?q=${encodeURIComponent(trimmed)}`)
+    fetch(
+      `/api/search?q=${encodeURIComponent(trimmed)}${categoryMode ? "&category=1" : ""}`,
+    )
       .then((res) => res.json())
       .then((data) => {
         if (!active) return;
@@ -182,7 +195,7 @@ export default function SearchView({
     return () => {
       active = false;
     };
-  }, [query, searchNonce]);
+  }, [query, searchNonce, categoryMode]);
 
   const languageCounts = useMemo(() => {
     const counts = new Map<string, { label: string; count: number }>();
@@ -199,9 +212,22 @@ export default function SearchView({
     return Array.from(counts.entries()).sort((a, b) => b[1].count - a[1].count);
   }, [results]);
 
+  const categoryCounts = useMemo(() => {
+    const counts = new Map<string, number>();
+    for (const r of results) {
+      const cat = r.category?.trim();
+      if (!cat) continue;
+      counts.set(cat, (counts.get(cat) || 0) + 1);
+    }
+    return Array.from(counts.entries()).sort((a, b) => b[1] - a[1]);
+  }, [results]);
+
   const filtered = useMemo(() => {
     const list = results.filter((r) => {
       if (langFilter !== "all" && r.language !== langFilter) return false;
+      if (categoryFilter !== "all" && (r.category?.trim() || "") !== categoryFilter) {
+        return false;
+      }
       if (formatFilter === "abook" && !r.hasAbook) return false;
       if (formatFilter === "ebook" && !r.hasEbook) return false;
       if (formatFilter === "both" && !(r.hasAbook && r.hasEbook)) return false;
@@ -227,7 +253,7 @@ export default function SearchView({
       return [...list].sort((a, b) => b.durationMs - a.durationMs);
     }
     return list;
-  }, [results, langFilter, formatFilter, durationFilter, sortBy, activeProfile?.isKid]);
+  }, [results, langFilter, categoryFilter, formatFilter, durationFilter, sortBy, activeProfile?.isKid]);
 
   const selectedBook = useMemo(
     () => filtered.find((b) => b.id === selectedId) ?? filtered[0] ?? null,
@@ -339,6 +365,50 @@ export default function SearchView({
                 </div>
               </div>
             )}
+
+            {/* Quick Category Browse Strip */}
+            <div className="pt-2 space-y-2">
+              <div className="text-[11px] font-bold uppercase tracking-wider st-muted">
+                {lang === "tr" ? "Kategorilere Göre Keşfet" : "Browse by Category"}
+              </div>
+              <div className="flex flex-wrap gap-1.5">
+                {[
+                  "Roman",
+                  "Bilim Kurgu",
+                  "Fantastik",
+                  "Polisiye",
+                  "Gerilim",
+                  "Tarih",
+                  "Ekonomi & İş",
+                  "İş Kitapları",
+                  "Girişimcilik",
+                  "Programming",
+                  "Teknoloji",
+                  "Yapay Zeka",
+                  "Kişisel Gelişim",
+                  "Psikoloji",
+                  "Felsefe",
+                  "Biyografi",
+                  "Klasikler",
+                  "Öykü",
+                  "Bilim",
+                  "Finans",
+                  "Pazarlama",
+                  "Sosyoloji",
+                  "Sanat",
+                  "Çocuk",
+                ].map((cat) => (
+                  <button
+                    key={cat}
+                    type="button"
+                    onClick={() => onSearchQuery?.(cat, true)}
+                    className="px-3 py-1.5 rounded-full st-bg border st-border text-xs font-medium st-ink hover:border-[#FF5500] hover:text-[#FF5500] transition cursor-pointer"
+                  >
+                    {cat}
+                  </button>
+                ))}
+              </div>
+            </div>
           </div>
 
           {/* Recommendations Grid */}
@@ -676,44 +746,202 @@ export default function SearchView({
                 })}
               </div>
             </div>
+
+            {categoryCounts.length > 0 && (
+              <div>
+                <div className="text-[11px] font-bold uppercase tracking-wider st-muted mb-2.5">
+                  {lang === "tr" ? "KATEGORİ" : "CATEGORY"}
+                </div>
+                <div className="space-y-1 max-h-52 overflow-y-auto pr-1">
+                  <button
+                    type="button"
+                    onClick={() => setCategoryFilter("all")}
+                    className={`w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition cursor-pointer ${
+                      categoryFilter === "all"
+                        ? "st-accent-soft border border-[#FF5500]/40 st-ink"
+                        : "st-muted hover:st-ink hover:bg-white/5"
+                    }`}
+                  >
+                    <span>{lang === "tr" ? "Tümü" : "All"}</span>
+                    <span>{results.length}</span>
+                  </button>
+                  {categoryCounts.map(([cat, count]) => (
+                    <button
+                      key={cat}
+                      type="button"
+                      onClick={() => setCategoryFilter(cat)}
+                      className={`w-full px-3 py-2 rounded-xl text-xs font-medium flex items-center justify-between transition cursor-pointer ${
+                        categoryFilter === cat
+                          ? "st-accent-soft border border-[#FF5500]/40 st-ink"
+                          : "st-muted hover:st-ink hover:bg-white/5"
+                      }`}
+                    >
+                      <span className="truncate text-left">{cat}</span>
+                      <span className="shrink-0 ml-2">{count}</span>
+                    </button>
+                  ))}
+                </div>
+              </div>
+            )}
           </aside>
 
           {/* Center Results List */}
           <div className="lg:col-span-6 space-y-2.5">
-            <div className="flex items-center justify-between text-xs st-muted pb-1">
+            <div className="flex items-center justify-between gap-2 text-xs st-muted pb-1">
               <span>
                 {filtered.length} {t("search.booksCount")}
               </span>
-              <select
-                value={sortBy}
-                onChange={(e) => setSortBy(e.target.value as any)}
-                className="px-2.5 py-1 rounded-lg st-surface border st-border text-xs st-ink focus:outline-none focus:border-[#FF5500]"
-              >
-                <option value="relevant">
-                  {lang === "tr" ? "En Alakalı" : "Most relevant"}
-                </option>
-                <option value="duration_asc">
-                  {lang === "tr" ? "Süre (Artan)" : "Shortest first"}
-                </option>
-                <option value="duration_desc">
-                  {lang === "tr" ? "Süre (Azalan)" : "Longest first"}
-                </option>
-              </select>
+              <div className="flex items-center gap-2">
+                {onBulkAddToLibrary && filtered.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectMode((v) => !v);
+                      setCheckedIds(new Set());
+                    }}
+                    className={`px-2.5 py-1 rounded-lg border text-xs font-semibold flex items-center gap-1 cursor-pointer transition ${
+                      selectMode
+                        ? "st-accent-soft border-[#FF5500] text-[#FF5500]"
+                        : "st-surface st-border st-ink hover:border-[#FF5500]/50"
+                    }`}
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>{selectMode ? (lang === "tr" ? "Kapat" : "Done") : (lang === "tr" ? "Seç" : "Select")}</span>
+                  </button>
+                )}
+                <select
+                  value={sortBy}
+                  onChange={(e) => setSortBy(e.target.value as any)}
+                  className="px-2.5 py-1 rounded-lg st-surface border st-border text-xs st-ink focus:outline-none focus:border-[#FF5500]"
+                >
+                  <option value="relevant">
+                    {lang === "tr" ? "En Alakalı" : "Most relevant"}
+                  </option>
+                  <option value="duration_asc">
+                    {lang === "tr" ? "Süre (Artan)" : "Shortest first"}
+                  </option>
+                  <option value="duration_desc">
+                    {lang === "tr" ? "Süre (Azalan)" : "Longest first"}
+                  </option>
+                </select>
+              </div>
             </div>
+
+            {selectMode && onBulkAddToLibrary && (
+              <div className="p-3 rounded-2xl st-surface border border-[#FF5500]/40 space-y-2.5 shadow-sm">
+                <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                  <span className="font-bold st-ink">
+                    {checkedIds.size} {lang === "tr" ? "kitap seçildi" : "selected"}
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (checkedIds.size === filtered.length) {
+                        setCheckedIds(new Set());
+                      } else {
+                        setCheckedIds(new Set(filtered.map((b) => b.id)));
+                      }
+                    }}
+                    className="text-[#FF5500] font-semibold hover:underline cursor-pointer"
+                  >
+                    {checkedIds.size === filtered.length
+                      ? lang === "tr"
+                        ? "Seçimi Temizle"
+                        : "Clear"
+                      : lang === "tr"
+                        ? "Tümünü Seç"
+                        : "Select All"}
+                  </button>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  {collections.length > 0 && (
+                    <select
+                      value={bulkTargetColId}
+                      onChange={(e) => setBulkTargetColId(e.target.value)}
+                      className="flex-1 min-w-[140px] px-2.5 py-1.5 rounded-xl st-surface-alt border st-border text-xs st-ink outline-none focus:border-[#FF5500]"
+                    >
+                      <option value="">
+                        {lang === "tr" ? "Sadece Ana Kitaplık" : "Main Library Only"}
+                      </option>
+                      {collections.map((c) => (
+                        <option key={c.id} value={c.id}>
+                          {c.name}
+                        </option>
+                      ))}
+                    </select>
+                  )}
+
+                  <button
+                    type="button"
+                    disabled={checkedIds.size === 0 || bulkAdding}
+                    onClick={async () => {
+                      if (checkedIds.size === 0 || bulkAdding) return;
+                      setBulkAdding(true);
+                      try {
+                        await onBulkAddToLibrary(
+                          Array.from(checkedIds),
+                          bulkTargetColId || undefined,
+                        );
+                        setSelectMode(false);
+                        setCheckedIds(new Set());
+                      } finally {
+                        setBulkAdding(false);
+                      }
+                    }}
+                    className="px-3.5 py-1.5 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                  >
+                    {bulkAdding ? (
+                      <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                    ) : (
+                      <Plus className="w-3.5 h-3.5" />
+                    )}
+                    <span>
+                      {lang === "tr" ? "Seçilenleri Ekle" : "Add Selected"}
+                    </span>
+                  </button>
+                </div>
+              </div>
+            )}
 
             {filtered.map((book) => {
               const isSelected = selectedBook?.id === book.id;
+              const isChecked = checkedIds.has(book.id);
               const onShelf = shelfBookIds.has(book.id);
               return (
                 <div
                   key={book.id}
-                  onClick={() => setSelectedId(book.id)}
+                  onClick={() => {
+                    if (selectMode) {
+                      setCheckedIds((prev) => {
+                        const next = new Set(prev);
+                        if (next.has(book.id)) next.delete(book.id);
+                        else next.add(book.id);
+                        return next;
+                      });
+                    } else {
+                      setSelectedId(book.id);
+                    }
+                  }}
                   className={`p-3 rounded-2xl border flex items-center gap-3.5 transition cursor-pointer ${
-                    isSelected
-                      ? "st-accent-soft border-[#FF5500]/50"
-                      : "st-surface st-border hover:border-[#FF5500]/30"
+                    selectMode && isChecked
+                      ? "st-accent-soft border-[#FF5500]"
+                      : isSelected
+                        ? "st-accent-soft border-[#FF5500]/50"
+                        : "st-surface st-border hover:border-[#FF5500]/30"
                   }`}
                 >
+                  {selectMode && (
+                    <span
+                      className={`w-5 h-5 rounded-md border flex items-center justify-center shrink-0 ${
+                        isChecked
+                          ? "bg-[#FF5500] border-[#FF5500] text-white"
+                          : "st-surface-alt st-border"
+                      }`}
+                    >
+                      {isChecked && <Check className="w-3.5 h-3.5" />}
+                    </span>
+                  )}
                   {book.coverUrl ? (
                     <img
                       src={book.coverUrl}
@@ -1120,13 +1348,18 @@ export default function SearchView({
                   </div>
                 )}
                 {selectedBook.category && (
-                  <div className="py-2.5 flex justify-between">
+                  <div className="py-2.5 flex justify-between items-center gap-2">
                     <span className="st-muted">
                       {lang === "tr" ? "Kategori" : "Category"}
                     </span>
-                    <span className="font-semibold st-ink">
+                    <button
+                      type="button"
+                      onClick={() => onSearchQuery?.(selectedBook.category, true)}
+                      className="font-semibold text-[#FF5500] hover:underline cursor-pointer text-right"
+                      title={lang === "tr" ? "Bu kategoride ara" : "Search in this category"}
+                    >
                       {selectedBook.category}
-                    </span>
+                    </button>
                   </div>
                 )}
               </div>

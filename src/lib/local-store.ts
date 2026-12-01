@@ -200,6 +200,7 @@ export function updateCollection(
     color?: string;
     icon?: string;
     addBookId?: string;
+    addBookIds?: string[];
     removeBookId?: string;
     toggleBookId?: string;
   },
@@ -221,6 +222,13 @@ export function updateCollection(
   }
   if (patch.addBookId && !col.bookIds.includes(patch.addBookId)) {
     col.bookIds.unshift(patch.addBookId);
+  }
+  if (Array.isArray(patch.addBookIds)) {
+    for (const bid of patch.addBookIds) {
+      if (bid && !col.bookIds.includes(bid)) {
+        col.bookIds.unshift(bid);
+      }
+    }
   }
   if (patch.removeBookId) {
     col.bookIds = col.bookIds.filter((b) => b !== patch.removeBookId);

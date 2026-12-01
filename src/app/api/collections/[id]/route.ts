@@ -8,6 +8,7 @@ const patchSchema = z.object({
   color: z.string().max(20).optional(),
   icon: z.string().max(30).optional(),
   addBookId: z.string().optional(),
+  addBookIds: z.array(z.string()).max(200).optional(),
   removeBookId: z.string().optional(),
   toggleBookId: z.string().optional(),
 });
