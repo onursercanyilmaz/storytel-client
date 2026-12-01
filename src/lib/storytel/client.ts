@@ -797,9 +797,16 @@ export class StorytelClient {
       if (legacyLoc) return legacyLoc;
     }
 
+    const retryAfter = res.headers.get("retry-after");
+    const errBody = await res.text().catch(() => "");
+    console.error(
+      `[storytel] getAudioStreamUrl(${consumableId}) HTTP ${res.status}`,
+      { retryAfter, body: errBody.slice(0, 300) },
+    );
+
     if (res.status === 429) {
       throw new Error(
-        "Storytel hız sınırına takıldı (HTTP 429). Kısa bir süre bekleyip tekrar deneyin.",
+        `Storytel hız sınırına takıldı (HTTP 429${retryAfter ? `, Retry-After: ${retryAfter}s` : ""}).`,
       );
     }
 

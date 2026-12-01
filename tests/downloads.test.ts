@@ -7,6 +7,7 @@ import path from "node:path";
 
 const tempDir = fs.mkdtempSync(path.join(os.tmpdir(), "st-dl-test-"));
 process.env.STORYTEL_DATA_DIR = tempDir;
+process.env.STORYTEL_URL_INTERVAL_MS = "0";
 
 test.after(() => {
   fs.rmSync(tempDir, { recursive: true, force: true });

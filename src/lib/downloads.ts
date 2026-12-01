@@ -18,9 +18,18 @@ import type {
 } from "./storytel/types";
 
 const MAX_TITLE_LEN = 110;
-const DEFAULT_CONCURRENCY = 2;
+const DEFAULT_CONCURRENCY = 1;
 const MIN_CONCURRENCY = 1;
 const MAX_CONCURRENCY = 5;
+
+function getMinUrlIntervalMs(): number {
+  const raw = process.env.STORYTEL_URL_INTERVAL_MS;
+  if (raw !== undefined) {
+    const parsed = parseInt(raw, 10);
+    if (!Number.isNaN(parsed) && parsed >= 0) return parsed;
+  }
+  return 4000;
+}
 
 export interface BulkQueueBookInput {
   bookId: string;
@@ -144,6 +153,7 @@ interface DownloadManagerState {
   runningCount: number;
   client: StorytelClient | null;
   rateLimitUntil: number;
+  lastUrlRequestAt: number;
 }
 
 const globalForDownloads = globalThis as unknown as {
@@ -158,6 +168,7 @@ function getManager(): DownloadManagerState {
       runningCount: 0,
       client: null,
       rateLimitUntil: 0,
+      lastUrlRequestAt: 0,
     };
   }
   return globalForDownloads.__storytelDownloadManager;
@@ -428,39 +439,43 @@ async function resolveItemDownloadUrl(
   }
 
   const mgr = getManager();
-  const maxAttempts = 4;
-
-  for (let attempt = 0; attempt < maxAttempts; attempt++) {
-    const now = Date.now();
-    if (mgr.rateLimitUntil > now) {
-      await waitWithAbort(mgr.rateLimitUntil - now, signal);
-    }
-
-    try {
-      if (item.state.format === "mp3") {
-        return await client.getAudioStreamUrl(item.state.bookId, item.abookId);
-      }
-      const raw = await client.getEbookDownloadUrl(
-        item.state.bookId,
-        item.ebookId,
-      );
-      return raw.startsWith("/")
-        ? new URL(raw, "https://www.storytel.com").toString()
-        : raw;
-    } catch (err: any) {
-      const msg = String(err?.message || "");
-      const isRateLimit = msg.includes("429");
-      if (isRateLimit && attempt < maxAttempts - 1) {
-        const backoffMs = 15_000 * Math.pow(2, attempt); // 15s, 30s, 60s
-        mgr.rateLimitUntil = Math.max(mgr.rateLimitUntil, Date.now() + backoffMs);
-        await waitWithAbort(backoffMs, signal);
-        continue;
-      }
-      throw err;
+  const minInterval = getMinUrlIntervalMs();
+  if (minInterval > 0 && mgr.lastUrlRequestAt > 0) {
+    const waitMs = mgr.lastUrlRequestAt + minInterval - Date.now();
+    if (waitMs > 0) {
+      await waitWithAbort(waitMs, signal);
     }
   }
+  mgr.lastUrlRequestAt = Date.now();
 
-  throw new Error("İndirme bağlantısı alınamadı.");
+  const now = Date.now();
+  if (mgr.rateLimitUntil > now) {
+    await waitWithAbort(mgr.rateLimitUntil - now, signal);
+  }
+
+  try {
+    if (item.state.format === "mp3") {
+      return await client.getAudioStreamUrl(item.state.bookId, item.abookId);
+    }
+    const raw = await client.getEbookDownloadUrl(
+      item.state.bookId,
+      item.ebookId,
+    );
+    return raw.startsWith("/")
+      ? new URL(raw, "https://www.storytel.com").toString()
+      : raw;
+  } catch (err: any) {
+    const msg = String(err?.message || "");
+    if (msg.includes("429")) {
+      // Immediately pause the rest of the queue so we don't hammer Storytel and extend the cooldown
+      mgr.rateLimitUntil = Date.now() + 60_000;
+      pauseAllQueue();
+      throw new Error(
+        "Storytel hız sınırı (HTTP 429) — kuyruk koruması için otomatik duraklatıldı. Bir süre bekleyip Devam Et'e basın.",
+      );
+    }
+    throw err;
+  }
 }
 
 async function runDriveUploadItem(

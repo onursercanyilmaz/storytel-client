@@ -258,3 +258,23 @@ Statik bir tanıtım sayfası için ayrı branch (`gh-pages`) tutmaya gerek yokt
 - [ ] `.github/workflows/release.yml` → `CSC_KEYCHAIN` + `DeveloperIDG2CA.cer` kurulumu ve `workflow_dispatch` desteği
 - [ ] `README` & Release gövdesi → Windows SmartScreen bilgilendirme notu
 - [ ] `.github/workflows/deploy-pages.yml` → `docs/` klasöründen otomatik GitHub Pages yayını
+
+---
+
+## Storytel API Rate Limit (`HTTP 429`) Bulguları (2026-12-01 / 2026-12-02)
+
+### Gözlemlenen Olay
+- **Tetikleyen İşlem**: Toplu indirmede ~140+ kitap (`158` öğe: MP3 + EPUB) arka arkaya hız sınırlaması (pacing) olmadan `https://api.storytel.net/assets/v2/consumables/{id}/abook` ucuna gönderildi.
+- **Limiti Yeme Süresi**: İlk seri isteklerden **~4–5 dakika** içinde (`22:21` → `22:25`) Storytel API gateway hız sınırına takıldı.
+- **Dönen Ham Yanıt**:
+  - `HTTP 429`
+  - `Retry-After`: `null` (süre başlığı döndürülmüyor)
+  - Body: `{"message":"rate limit exceeded"}`
+- **Soğuma (Cooldown) Süresi**: `22:25` itibarıyla başlayan limit `22:32`, `23:01` ve `00:08` kontrollerinde de devam etti (**1.5+ saat**; pratikte uzun pencere / saatlik veya günlük kota).
+- **Etkilenmeyen Uçlar**: `/libraries/bookshelf`, `/book-details/...`, `/search/v2`, `/bookmarks/position` normal (`200 OK`) çalışmaya devam ediyor; yalnızca `assets/v2/consumables/*/abook` (ve oynatma akışı) kilitleniyor.
+
+### Uygulanan Koruma Kuralları (`src/lib/downloads.ts` & `BulkDownloadModal.tsx`)
+1. **İstek Aralığı (Pacing)**: `resolveItemDownloadUrl` içinde Storytel stream/ebook URL istekleri arasında minimum **4 saniye** (`MIN_STORYTEL_URL_INTERVAL_MS = 4000`, maks ~15 kitap/dk) bekleme uygulanır.
+2. **Varsayılan Paralellik**: Toplu indirme varsayılanı **`1x`** (Sıralı) olarak ayarlandı.
+3. **429 Anında Otomatik Duraklatma**: `HTTP 429` alındığında art arda tekrar deneyerek Storytel penceresini uzatmak yerine `pauseAllQueue()` ile tüm kuyruk anında duraklatılır.
+4. **Sadece Eksikler Kuyruklanır**: `listAllDriveUploadedFiles` + lokal disk kontrolü ile zaten mevcut olan kitaplar Storytel API'ye hiç sorulmaz.

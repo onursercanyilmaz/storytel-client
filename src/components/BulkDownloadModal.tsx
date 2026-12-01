@@ -42,7 +42,7 @@ export function BulkDownloadModal({
   const [defaultDownloadsDir, setDefaultDownloadsDir] = useState("");
   const [driveFolderName, setDriveFolderName] = useState("Storytel Client");
   const [organizeByBookFolder, setOrganizeByBookFolder] = useState(true);
-  const [concurrency, setConcurrency] = useState<number>(2);
+  const [concurrency, setConcurrency] = useState<number>(1);
   const [submitting, setSubmitting] = useState(false);
   const [error, setError] = useState<string | null>(null);
 
@@ -323,8 +323,8 @@ export function BulkDownloadModal({
             </div>
             <div className="grid grid-cols-4 gap-2">
               {[
-                { value: 1, label: "1x", desc: "Sıralı" },
-                { value: 2, label: "2x", desc: "Önerilen" },
+                { value: 1, label: "1x", desc: "Önerilen" },
+                { value: 2, label: "2x", desc: "Dengeli" },
                 { value: 3, label: "3x", desc: "Hızlı" },
                 { value: 4, label: "4x", desc: "Maksimum" },
               ].map((c) => {
