@@ -6,6 +6,7 @@ import {
   isValidBookId,
   startBackgroundDownload,
 } from "@/lib/downloads";
+import type { DownloadFormat } from "@/lib/storytel/types";
 
 export async function GET(
   _request: Request,
@@ -61,7 +62,7 @@ export async function POST(
 }
 
 export async function DELETE(
-  _request: Request,
+  request: Request,
   context: { params: Promise<{ bookId: string }> },
 ) {
   const auth = await requireStorytelClient();
@@ -72,6 +73,10 @@ export async function DELETE(
     return NextResponse.json({ error: "Geçersiz kitap ID." }, { status: 400 });
   }
 
-  const deleted = cancelOrDeleteDownload(bookId);
+  const formatParam = new URL(request.url).searchParams.get("format");
+  const format: DownloadFormat | undefined =
+    formatParam === "mp3" || formatParam === "epub" ? formatParam : undefined;
+
+  const deleted = cancelOrDeleteDownload(bookId, format);
   return NextResponse.json({ deleted });
 }

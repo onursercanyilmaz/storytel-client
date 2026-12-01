@@ -17,7 +17,16 @@ export async function GET() {
     const positions = getAllProfilePositions();
 
     const favSet = new Set(meta.favorites);
-    const dlMap = new Map(downloads.files.map((f) => [f.bookId, f.bytes]));
+    const mp3Map = new Map(
+      downloads.files
+        .filter((f) => f.format === "mp3")
+        .map((f) => [f.bookId, f.bytes]),
+    );
+    const epubSet = new Set(
+      downloads.files
+        .filter((f) => f.format === "epub")
+        .map((f) => f.bookId),
+    );
 
     const enriched = books.map((book) => {
       const pos = positions[book.id];
@@ -43,8 +52,9 @@ export async function GET() {
         collectionIds: meta.collections
           .filter((c) => c.bookIds.includes(book.id))
           .map((c) => c.id),
-        isDownloaded: dlMap.has(book.id),
-        downloadedBytes: dlMap.get(book.id),
+        isDownloaded: mp3Map.has(book.id),
+        isEpubDownloaded: epubSet.has(book.id),
+        downloadedBytes: mp3Map.get(book.id),
       };
     });
 

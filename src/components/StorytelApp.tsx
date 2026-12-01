@@ -6,6 +6,7 @@ import {
   BookMarked,
   BookOpen,
   CheckCircle2,
+  CheckSquare,
   Compass,
   Download,
   Folder,
@@ -36,6 +37,7 @@ import ReadAndListenView from "./ReadAndListenView";
 import SearchView from "./SearchView";
 import VocabularyView from "./VocabularyView";
 import { DownloadsView, StatsView } from "./StatsAndDownloadsView";
+import { BulkDownloadModal } from "./BulkDownloadModal";
 import DownloadToast from "./DownloadToast";
 import { formatDurationMs } from "@/lib/format";
 
@@ -89,6 +91,12 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
   const [readListenBook, setReadListenBook] = useState<BookshelfBook | null>(
     null,
   );
+  const [selectMode, setSelectMode] = useState(false);
+  const [selectedBookIds, setSelectedBookIds] = useState<Set<string>>(new Set());
+  const [bulkModal, setBulkModal] = useState<{
+    books: BookshelfBook[];
+    title: string;
+  } | null>(null);
   const [globalSearch, setGlobalSearch] = useState("");
   const [searchSubmitQuery, setSearchSubmitQuery] = useState("");
   const [searchNonce, setSearchNonce] = useState(0);
@@ -826,9 +834,102 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
                   className={`w-4 h-4 ${refreshing ? "animate-spin" : ""}`}
                 />
               </button>
+
+              {displayedBooks.length > 0 && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setSelectMode((prev) => !prev);
+                      setSelectedBookIds(new Set());
+                    }}
+                    className={`px-3.5 py-2 rounded-full border text-xs font-semibold flex items-center gap-1.5 transition cursor-pointer ${
+                      selectMode
+                        ? "st-accent-soft border-[#FF5500] text-[#FF5500]"
+                        : "st-surface st-border st-ink hover:border-[#FF5500]/50"
+                    }`}
+                  >
+                    <CheckSquare className="w-3.5 h-3.5" />
+                    <span>{selectMode ? "Seçimi Kapat" : "Seç"}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() =>
+                      setBulkModal({
+                        books: displayedBooks,
+                        title:
+                          nav.type === "collection"
+                            ? activeCollection?.name || "Koleksiyon"
+                            : nav.type === "favorites"
+                              ? "Favorilerim"
+                              : "Kitaplık",
+                      })
+                    }
+                    className="px-3.5 py-2 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 shadow-sm transition hover:opacity-95 cursor-pointer"
+                  >
+                    <Download className="w-3.5 h-3.5" />
+                    <span>Toplu İndir ({displayedBooks.length})</span>
+                  </button>
+                </>
+              )}
             </div>
           )}
         </div>
+
+        {/* Multi-select action bar */}
+        {selectMode &&
+          (nav.type === "library" ||
+            nav.type === "favorites" ||
+            nav.type === "collection") &&
+          displayedBooks.length > 0 && (
+            <div className="mb-5 p-3.5 rounded-2xl st-surface border border-[#FF5500]/40 flex flex-wrap items-center justify-between gap-3 shadow-sm">
+              <div className="flex items-center gap-3 text-xs">
+                <span className="font-bold st-ink">
+                  {selectedBookIds.size} kitap seçildi
+                </span>
+                <button
+                  type="button"
+                  onClick={() => {
+                    if (selectedBookIds.size === displayedBooks.length) {
+                      setSelectedBookIds(new Set());
+                    } else {
+                      setSelectedBookIds(
+                        new Set(displayedBooks.map((b) => b.id)),
+                      );
+                    }
+                  }}
+                  className="text-[#FF5500] font-semibold hover:underline cursor-pointer"
+                >
+                  {selectedBookIds.size === displayedBooks.length
+                    ? "Seçimi Temizle"
+                    : "Tümünü Seç"}
+                </button>
+              </div>
+
+              <div className="flex items-center gap-2">
+                <button
+                  type="button"
+                  disabled={selectedBookIds.size === 0}
+                  onClick={() => {
+                    const chosen = displayedBooks.filter((b) =>
+                      selectedBookIds.has(b.id),
+                    );
+                    if (chosen.length > 0) {
+                      setBulkModal({
+                        books: chosen,
+                        title: `Seçili ${chosen.length} Kitap`,
+                      });
+                    }
+                  }}
+                  className="px-4 py-1.5 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 disabled:opacity-40 cursor-pointer"
+                >
+                  <Download className="w-3.5 h-3.5" />
+                  <span>Seçilenleri İndir</span>
+                </button>
+              </div>
+            </div>
+          )}
 
         {/* Status Tabs + Custom Collections Pill Strip */}
         {(nav.type === "library" || nav.type === "collection") && (
@@ -982,21 +1083,34 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
           <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-5 xl:grid-cols-6 gap-4">
             {displayedBooks.map((book) => {
               const isCurrent = currentBook?.id === book.id;
+              const isSelected = selectedBookIds.has(book.id);
               const remainingMs = Math.max(0, book.durationMs - book.positionMs);
+              const toggleSelect = () => {
+                setSelectedBookIds((prev) => {
+                  const next = new Set(prev);
+                  if (next.has(book.id)) next.delete(book.id);
+                  else next.add(book.id);
+                  return next;
+                });
+              };
               return (
                 <div
                   key={book.id}
                   className={`group st-surface border rounded-2xl p-3 flex flex-col transition ${
-                    isCurrent
-                      ? "border-[#FF5500] shadow-lg shadow-[#FF5500]/10"
-                      : "st-border hover:border-[#FF5500]/50"
+                    selectMode && isSelected
+                      ? "border-[#FF5500] ring-2 ring-[#FF5500]/30 shadow-lg"
+                      : isCurrent
+                        ? "border-[#FF5500] shadow-lg shadow-[#FF5500]/10"
+                        : "st-border hover:border-[#FF5500]/50"
                   }`}
                 >
                   {/* Square Audiobook Cover */}
                   <div className="relative aspect-square rounded-xl overflow-hidden bg-[#1E1E1E]">
                     <button
                       type="button"
-                      onClick={() => setDetailBookId(book.id)}
+                      onClick={() =>
+                        selectMode ? toggleSelect() : setDetailBookId(book.id)
+                      }
                       className="w-full h-full block cursor-pointer"
                     >
                       {book.coverUrl ? (
@@ -1012,6 +1126,24 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
                         </div>
                       )}
                     </button>
+
+                    {selectMode && (
+                      <button
+                        type="button"
+                        onClick={toggleSelect}
+                        className={`absolute top-2 right-2 w-6 h-6 rounded-lg flex items-center justify-center transition cursor-pointer ${
+                          isSelected
+                            ? "bg-[#FF5500] text-white shadow"
+                            : "bg-black/65 text-white/80 border border-white/30"
+                        }`}
+                      >
+                        {isSelected ? (
+                          <CheckCircle2 className="w-4 h-4" />
+                        ) : (
+                          <span className="w-3 h-3 rounded-sm border border-white/70" />
+                        )}
+                      </button>
+                    )}
 
                     {/* AUDIOBOOK / EBOOK Pill Badge (Bottom Left) */}
                     <div className="absolute bottom-2 left-2 flex items-center gap-1">
@@ -1223,6 +1355,26 @@ export default function StorytelApp({ email, onLogout }: StorytelAppProps) {
             </button>
           </form>
         </div>
+      )}
+
+      {/* Bulk Download Modal */}
+      {bulkModal && (
+        <BulkDownloadModal
+          books={bulkModal.books}
+          scopeTitle={bulkModal.title}
+          onClose={() => setBulkModal(null)}
+          onStarted={({ queuedCount, skippedCount }) => {
+            setBulkModal(null);
+            setSelectMode(false);
+            setSelectedBookIds(new Set());
+            showToast(
+              queuedCount > 0
+                ? `${queuedCount} dosya indirme kuyruğuna eklendi${skippedCount > 0 ? ` (${skippedCount} zaten indirildi)` : ""}.`
+                : `Tüm seçili dosyalar zaten lokalde mevcut (${skippedCount} atlandı).`,
+            );
+            setNav({ type: "downloads" });
+          }}
+        />
       )}
 
       {/* Netflix-style Profile Picker & Manager Modal */}

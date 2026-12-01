@@ -14,7 +14,9 @@ import {
   HardDrive,
   Loader2,
   Music,
+  Pause,
   Play,
+  RotateCcw,
   Target,
   Trash2,
   Upload,
@@ -40,7 +42,8 @@ export function DownloadsView({
 }) {
   const { playBook, isElectronApp } = usePlayer();
   const [files, setFiles] = useState<DownloadEntry[]>([]);
-  const [active, setActive] = useState<ActiveDownload[]>([]);
+  const [queue, setQueue] = useState<ActiveDownload[]>([]);
+  const [concurrency, setConcurrency] = useState<number>(2);
   const [totalBytes, setTotalBytes] = useState(0);
   const [downloadsDir, setDownloadsDir] = useState("");
   const [fileDownloads, setFileDownloads] = useState<DesktopDownloadItem[]>([]);
@@ -58,7 +61,10 @@ export function DownloadsView({
       if (dlRes.ok) {
         const data = await dlRes.json();
         setFiles(data.files || []);
-        setActive(data.active || []);
+        setQueue(data.queue || data.active || []);
+        if (typeof data.concurrency === "number") {
+          setConcurrency(data.concurrency);
+        }
         setTotalBytes(data.totalBytes || 0);
         if (data.downloadsDir) setDownloadsDir(data.downloadsDir);
       }
@@ -130,12 +136,44 @@ export function DownloadsView({
     };
   }, []);
 
-  const handleDelete = async (bookId: string) => {
-    await fetch(`/api/downloads/${encodeURIComponent(bookId)}`, {
+  const handleDelete = async (bookId: string, format?: "mp3" | "epub") => {
+    const query = format ? `?format=${format}` : "";
+    await fetch(`/api/downloads/${encodeURIComponent(bookId)}${query}`, {
       method: "DELETE",
     });
     await load();
     onChanged();
+  };
+
+  const handleQueueAction = async (
+    action: "pause" | "resume" | "pause_all" | "resume_all" | "retry" | "set_concurrency",
+    opts?: { id?: string; concurrency?: number },
+  ) => {
+    const res = await fetch("/api/downloads/queue", {
+      method: "PATCH",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify({ action, ...opts }),
+    });
+    if (res.ok) {
+      const data = await res.json();
+      setFiles(data.files || []);
+      setQueue(data.queue || data.active || []);
+      if (typeof data.concurrency === "number") setConcurrency(data.concurrency);
+      setTotalBytes(data.totalBytes || 0);
+    }
+  };
+
+  const handleCancelQueueItem = async (id?: string) => {
+    const url = id
+      ? `/api/downloads/queue?id=${encodeURIComponent(id)}`
+      : "/api/downloads/queue";
+    const res = await fetch(url, { method: "DELETE" });
+    if (res.ok) {
+      const data = await res.json();
+      setFiles(data.files || []);
+      setQueue(data.queue || data.active || []);
+      setTotalBytes(data.totalBytes || 0);
+    }
   };
 
   if (loading) {
@@ -277,45 +315,202 @@ export function DownloadsView({
         </div>
       )}
 
-      {active.length > 0 && (
-        <div className="space-y-2.5">
-          <h3 className="text-xs font-bold uppercase tracking-wider st-muted">
-            Devam Eden İndirmeler
-          </h3>
-          {active.map((dl) => (
-            <div
-              key={dl.bookId}
-              className="p-4 rounded-2xl st-surface border border-[#FF5500]/40 space-y-2"
-            >
-              <div className="flex items-center justify-between text-sm">
-                <span className="font-bold st-ink truncate">{dl.title}</span>
-                <span className="text-xs text-[#FF5500] font-mono font-bold">
-                  %{dl.percentage}
-                </span>
+      {queue.length > 0 && (() => {
+        const downloadingItems = queue.filter((q) => q.status === "downloading");
+        const queuedItems = queue.filter((q) => q.status === "queued");
+        const pausedItems = queue.filter((q) => q.status === "paused");
+        const doneCount = queue.filter(
+          (q) => q.status === "completed" || q.status === "skipped",
+        ).length;
+        const totalSpeed = downloadingItems.reduce(
+          (acc, q) => acc + (q.speedBps || 0),
+          0,
+        );
+        return (
+          <div className="space-y-3">
+            <div className="p-4 rounded-2xl st-surface border st-border flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="text-xs font-bold uppercase tracking-wider st-ink">
+                  İndirme Kuyruğu ({doneCount}/{queue.length})
+                </div>
+                <div className="text-xs st-muted mt-0.5 flex flex-wrap items-center gap-2">
+                  <span>{downloadingItems.length} aktif</span>
+                  <span>· {queuedItems.length} sırada</span>
+                  {pausedItems.length > 0 && (
+                    <span>· {pausedItems.length} duraklatıldı</span>
+                  )}
+                  {totalSpeed > 0 && (
+                    <span className="text-[#FF5500] font-semibold">
+                      · {formatBytes(totalSpeed)}/sn
+                    </span>
+                  )}
+                </div>
               </div>
-              <div className="h-1.5 st-surface-alt rounded-full overflow-hidden">
-                <div
-                  className="h-full bg-[#FF5500] transition-all"
-                  style={{ width: `${dl.percentage}%` }}
-                />
-              </div>
-              <div className="flex items-center justify-between text-xs st-muted">
-                <span>
-                  {formatBytes(dl.downloadedBytes)} /{" "}
-                  {dl.totalBytes > 0 ? formatBytes(dl.totalBytes) : "..."}
-                </span>
-                <button
-                  type="button"
-                  onClick={() => handleDelete(dl.bookId)}
-                  className="text-red-500 font-semibold hover:underline cursor-pointer"
-                >
-                  İptal Et
-                </button>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <div className="flex items-center gap-1 rounded-full st-surface-alt border st-border px-2 py-1">
+                  <span className="text-[11px] st-muted px-1">Paralel:</span>
+                  {[1, 2, 3, 4].map((n) => (
+                    <button
+                      key={n}
+                      type="button"
+                      onClick={() =>
+                        void handleQueueAction("set_concurrency", { concurrency: n })
+                      }
+                      className={`px-2 py-0.5 rounded-full text-[11px] font-bold cursor-pointer transition ${
+                        concurrency === n
+                          ? "st-accent-bg text-white"
+                          : "st-muted hover:st-ink"
+                      }`}
+                    >
+                      {n}x
+                    </button>
+                  ))}
+                </div>
+
+                {downloadingItems.length + queuedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleQueueAction("pause_all")}
+                    className="px-3 py-1.5 rounded-full st-surface-alt border st-border text-xs font-semibold st-ink hover:text-[#FF5500] flex items-center gap-1 cursor-pointer"
+                  >
+                    <Pause className="w-3.5 h-3.5" />
+                    <span>Duraklat</span>
+                  </button>
+                )}
+
+                {pausedItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleQueueAction("resume_all")}
+                    className="px-3 py-1.5 rounded-full st-accent-bg text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
+                  >
+                    <Play className="w-3.5 h-3.5" />
+                    <span>Devam Et</span>
+                  </button>
+                )}
+
+                {doneCount > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleCancelQueueItem()}
+                    className="px-3 py-1.5 rounded-full st-surface-alt text-xs font-semibold st-muted hover:st-ink cursor-pointer"
+                  >
+                    Tamamlananları Temizle
+                  </button>
+                )}
               </div>
             </div>
-          ))}
-        </div>
-      )}
+
+            <div className="space-y-2">
+              {queue.map((dl) => {
+                const isActive = dl.status === "downloading";
+                const isPaused = dl.status === "paused";
+                const isError = dl.status === "error";
+                const isDone =
+                  dl.status === "completed" || dl.status === "skipped";
+                return (
+                  <div
+                    key={dl.id || `${dl.bookId}:${dl.format}`}
+                    className={`p-3.5 rounded-2xl st-surface border space-y-2 ${
+                      isActive ? "border-[#FF5500]/50" : "st-border"
+                    }`}
+                  >
+                    <div className="flex items-center justify-between gap-2 text-sm">
+                      <div className="flex items-center gap-2 min-w-0">
+                        <span className="px-1.5 py-0.5 rounded bg-[#FF5500]/15 text-[#FF5500] text-[10px] font-bold uppercase shrink-0">
+                          {dl.format || "mp3"}
+                        </span>
+                        <span className="font-bold st-ink truncate">
+                          {dl.title}
+                        </span>
+                      </div>
+                      <span className="text-xs font-mono font-bold shrink-0 text-[#FF5500]">
+                        {dl.status === "skipped"
+                          ? "Yerelde Mevcut"
+                          : dl.status === "completed"
+                            ? "Tamamlandı"
+                            : dl.status === "queued"
+                              ? "Sırada"
+                              : dl.status === "paused"
+                                ? `Duraklatıldı · %${dl.percentage}`
+                                : dl.status === "error"
+                                  ? "Hata"
+                                  : `%${dl.percentage}`}
+                      </span>
+                    </div>
+
+                    {(isActive || isPaused) && (
+                      <div className="h-1.5 st-surface-alt rounded-full overflow-hidden">
+                        <div
+                          className={`h-full transition-all ${
+                            isPaused ? "bg-amber-500" : "bg-[#FF5500]"
+                          }`}
+                          style={{ width: `${dl.percentage}%` }}
+                        />
+                      </div>
+                    )}
+
+                    <div className="flex items-center justify-between gap-2 text-xs st-muted">
+                      <span className="truncate">
+                        {isError
+                          ? dl.error || "İndirme hatası"
+                          : `${formatBytes(dl.downloadedBytes)} / ${
+                              dl.totalBytes > 0
+                                ? formatBytes(dl.totalBytes)
+                                : "..."
+                            }${
+                              dl.speedBps && dl.speedBps > 0
+                                ? ` · ${formatBytes(dl.speedBps)}/sn`
+                                : ""
+                            }`}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {isActive && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleQueueAction("pause", { id: dl.id })
+                            }
+                            className="text-amber-500 font-semibold hover:underline cursor-pointer flex items-center gap-1"
+                          >
+                            <Pause className="w-3 h-3" />
+                            Duraklat
+                          </button>
+                        )}
+                        {(isPaused || isError) && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void handleQueueAction(
+                                isError ? "retry" : "resume",
+                                { id: dl.id },
+                              )
+                            }
+                            className="text-[#FF5500] font-semibold hover:underline cursor-pointer flex items-center gap-1"
+                          >
+                            <RotateCcw className="w-3 h-3" />
+                            {isError ? "Tekrar Dene" : "Devam Et"}
+                          </button>
+                        )}
+                        {!isDone && (
+                          <button
+                            type="button"
+                            onClick={() => void handleCancelQueueItem(dl.id)}
+                            className="text-red-500 font-semibold hover:underline cursor-pointer"
+                          >
+                            İptal Et
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                );
+              })}
+            </div>
+          </div>
+        );
+      })()}
 
       {files.length === 0 ? (
         <div className="py-16 text-center space-y-2">
@@ -333,7 +528,7 @@ export function DownloadsView({
             const matched = books.find((b) => b.id === f.bookId);
             return (
               <div
-                key={f.bookId}
+                key={`${f.bookId}:${f.format || "mp3"}`}
                 className="p-4 rounded-2xl st-surface border st-border flex items-center justify-between gap-4 shadow-sm"
               >
                 <div className="flex items-center gap-3.5 min-w-0">
@@ -347,8 +542,13 @@ export function DownloadsView({
                     <div className="w-14 h-14 rounded-xl st-surface-alt shrink-0" />
                   )}
                   <div className="min-w-0">
-                    <div className="text-sm font-bold st-ink truncate">
-                      {matched?.title || f.title}
+                    <div className="flex items-center gap-2 min-w-0">
+                      <span className="px-1.5 py-0.5 rounded bg-[#FF5500]/15 text-[#FF5500] text-[10px] font-bold uppercase shrink-0">
+                        {f.format || "mp3"}
+                      </span>
+                      <div className="text-sm font-bold st-ink truncate">
+                        {matched?.title || f.title}
+                      </div>
                     </div>
                     <div className="text-xs st-muted">
                       {formatBytes(f.bytes)} · Çevrimdışı Hazır
@@ -372,29 +572,31 @@ export function DownloadsView({
                       <FolderOpen className="w-4 h-4" />
                     </button>
                   )}
+                  {f.format !== "epub" && (
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playBook(
+                          matched
+                            ? toPlayingBook(matched)
+                            : {
+                                id: f.bookId,
+                                title: f.title,
+                                authors: "",
+                                coverUrl: "",
+                                durationMs: 0,
+                              },
+                        )
+                      }
+                      className="px-4 py-2 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
+                    >
+                      <Play className="w-3.5 h-3.5 fill-current" />
+                      Dinle
+                    </button>
+                  )}
                   <button
                     type="button"
-                    onClick={() =>
-                      playBook(
-                        matched
-                          ? toPlayingBook(matched)
-                          : {
-                              id: f.bookId,
-                              title: f.title,
-                              authors: "",
-                              coverUrl: "",
-                              durationMs: 0,
-                            },
-                      )
-                    }
-                    className="px-4 py-2 rounded-full st-accent-bg text-white text-xs font-bold flex items-center gap-1.5 cursor-pointer"
-                  >
-                    <Play className="w-3.5 h-3.5 fill-current" />
-                    Dinle
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => handleDelete(f.bookId)}
+                    onClick={() => handleDelete(f.bookId, f.format)}
                     className="p-2 rounded-full st-bg border st-border st-muted hover:text-red-500 transition cursor-pointer"
                     title="Dosyayı sil"
                   >

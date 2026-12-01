@@ -1,5 +1,8 @@
+import fs from "fs";
+import { Readable } from "stream";
 import { NextResponse } from "next/server";
 import { handleApiError, requireStorytelClient } from "@/lib/api-helpers";
+import { findDownloadedFile } from "@/lib/downloads";
 
 export const dynamic = "force-dynamic";
 
@@ -26,6 +29,23 @@ export async function GET(
     const details = await auth.client.getBookDetails(id).catch(() => null);
     const title = details?.title || `storytel-ebook-${id}`;
     const filename = `${sanitizeFilename(title)}.epub`;
+
+    // 1. Check if already downloaded locally
+    const localEpub = findDownloadedFile(id, "epub");
+    if (localEpub && fs.existsSync(localEpub)) {
+      const stat = fs.statSync(localEpub);
+      const nodeStream = fs.createReadStream(localEpub);
+      const webStream = Readable.toWeb(nodeStream) as ReadableStream;
+      return new NextResponse(webStream, {
+        status: 200,
+        headers: {
+          "Content-Type": "application/epub+zip",
+          "Content-Disposition": `attachment; filename="${encodeURIComponent(filename)}"; filename*=UTF-8''${encodeURIComponent(filename)}`,
+          "Content-Length": String(stat.size),
+          "Cache-Control": "private, max-age=3600",
+        },
+      });
+    }
 
     const downloadUrl = await auth.client.getEbookDownloadUrl(id, ebookId);
     const absUrl = downloadUrl.startsWith("/")

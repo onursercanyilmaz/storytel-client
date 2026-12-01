@@ -22,6 +22,7 @@ export interface BookshelfBook {
   isFavorite?: boolean;
   collectionIds?: string[];
   isDownloaded?: boolean;
+  isEpubDownloaded?: boolean;
   downloadedBytes?: number;
   audioBytes?: number | null;
   ebookBytes?: number | null;
@@ -91,8 +92,20 @@ export interface CustomCollection {
   createdAt: string;
 }
 
+export type DownloadFormat = "mp3" | "epub";
+
+export type DownloadQueueStatus =
+  | "queued"
+  | "downloading"
+  | "paused"
+  | "completed"
+  | "skipped"
+  | "error"
+  | "cancelled";
+
 export interface DownloadEntry {
   bookId: string;
+  format: DownloadFormat;
   title: string;
   fileName: string;
   filePath?: string;
@@ -101,13 +114,17 @@ export interface DownloadEntry {
 }
 
 export interface ActiveDownload {
+  id: string;
   bookId: string;
+  format: DownloadFormat;
   title: string;
   percentage: number;
   downloadedBytes: number;
   totalBytes: number;
-  status: "downloading" | "completed" | "error" | "cancelled";
+  speedBps?: number;
+  status: DownloadQueueStatus;
   error?: string;
+  addedAt?: string;
 }
 
 export interface ListeningStats {

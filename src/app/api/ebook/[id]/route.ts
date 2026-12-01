@@ -1,5 +1,7 @@
+import fs from "fs";
 import { NextResponse } from "next/server";
 import { handleApiError, requireStorytelClient } from "@/lib/api-helpers";
+import { findDownloadedFile } from "@/lib/downloads";
 import { parseEpubBuffer, type ParsedEbook } from "@/lib/epub-parser";
 
 export const dynamic = "force-dynamic";
@@ -22,6 +24,17 @@ export async function GET(
     const cached = ebookCache.get(id);
     if (cached && Date.now() - cached.cachedAt < CACHE_TTL_MS) {
       return NextResponse.json(cached.data);
+    }
+
+    // 1. Check local disk first (zero network traffic if already downloaded!)
+    const localEpubPath = findDownloadedFile(id, "epub");
+    if (localEpubPath && fs.existsSync(localEpubPath)) {
+      const localBuf = fs.readFileSync(localEpubPath);
+      const parsed = parseEpubBuffer(localBuf);
+      if (!parsed.drmProtected && parsed.chapters.length > 0) {
+        ebookCache.set(id, { data: parsed, cachedAt: Date.now() });
+        return NextResponse.json(parsed);
+      }
     }
 
     const downloadUrl = await auth.client.getEbookDownloadUrl(id, ebookId);
