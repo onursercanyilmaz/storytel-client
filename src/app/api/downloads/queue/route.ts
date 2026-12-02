@@ -8,6 +8,7 @@ import {
   pauseQueueItem,
   resumeAllQueue,
   resumeQueueItem,
+  retryAllErrorsQueue,
   setDownloadConcurrency,
 } from "@/lib/downloads";
 
@@ -35,6 +36,9 @@ export async function PATCH(request: Request) {
         break;
       case "resume_all":
         resumeAllQueue(auth.client);
+        break;
+      case "retry_all":
+        retryAllErrorsQueue(auth.client);
         break;
       case "set_concurrency":
         if (typeof body.concurrency === "number") {

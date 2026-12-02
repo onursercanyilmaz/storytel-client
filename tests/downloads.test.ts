@@ -497,3 +497,58 @@ test("Custom download path creates a book-named folder containing both MP3 and E
     saveDownloadSettings({ customDownloadsDir: "", organizeByBookFolder: true });
   }
 });
+
+test("HTTP 429 auto-pauses remaining queue items and preserves error message on triggering item", async () => {
+  const {
+    enqueueBulkDownloads,
+    listDownloads,
+    cancelQueueItem,
+    clearFinishedQueue,
+  } = await import("../src/lib/downloads");
+
+  clearFinishedQueue();
+
+  let streamUrlCalls = 0;
+  const mockClient = {
+    getAudioStreamUrl: async () => {
+      streamUrlCalls += 1;
+      throw new Error("Storytel hız sınırına takıldı (HTTP 429).");
+    },
+  } as any;
+
+  try {
+    enqueueBulkDownloads(
+      [
+        { bookId: "9001", title: "First Book", hasAudio: true, hasEbook: false },
+        { bookId: "9002", title: "Second Book", hasAudio: true, hasEbook: false },
+        { bookId: "9003", title: "Third Book", hasAudio: true, hasEbook: false },
+      ],
+      "mp3",
+      mockClient,
+      1,
+    );
+
+    for (let i = 0; i < 40; i++) {
+      const q = listDownloads().queue;
+      const first = q.find((x) => x.id === "9001:mp3");
+      if (first?.status === "error") break;
+      await new Promise((r) => setTimeout(r, 20));
+    }
+
+    const q = listDownloads().queue;
+    const b1 = q.find((x) => x.id === "9001:mp3");
+    const b2 = q.find((x) => x.id === "9002:mp3");
+    const b3 = q.find((x) => x.id === "9003:mp3");
+
+    assert.equal(b1?.status, "error");
+    assert.ok(b1?.error?.includes("429"));
+    assert.equal(b2?.status, "paused");
+    assert.equal(b3?.status, "paused");
+    assert.equal(streamUrlCalls, 1, "Remaining items must not call Storytel after 429");
+  } finally {
+    cancelQueueItem("9001:mp3");
+    cancelQueueItem("9002:mp3");
+    cancelQueueItem("9003:mp3");
+    clearFinishedQueue();
+  }
+});

@@ -47,7 +47,7 @@ export async function GET(
 
   try {
     const { id } = await context.params;
-    const quick = new URL(request.url).searchParams.get("quick") === "1";
+    const probeSize = new URL(request.url).searchParams.get("probeSize") === "1";
     const [details, chapters, bookmarks, positionMs] = await Promise.all([
       auth.client.getBookDetails(id).catch(() => null),
       auth.client.getChapters(id).catch(() => []),
@@ -81,7 +81,7 @@ export async function GET(
 
     const tasks: Promise<void>[] = [];
 
-    if (!quick && audioBytes === null && abook) {
+    if (probeSize && audioBytes === null && abook) {
       tasks.push(
         (async () => {
           const probed = await probeAssetBytes(() =>
@@ -92,9 +92,12 @@ export async function GET(
             (durationMs > 0 ? Math.round((durationMs / 1000) * 8500) : null);
         })(),
       );
+    } else if (audioBytes === null && abook && durationMs > 0) {
+      // Estimate size from duration without burning Storytel stream rate-limit quota
+      audioBytes = Math.round((durationMs / 1000) * 8500);
     }
 
-    if (!quick && ebookBytes === null && ebook) {
+    if (probeSize && ebookBytes === null && ebook) {
       tasks.push(
         (async () => {
           ebookBytes = await probeAssetBytes(() =>

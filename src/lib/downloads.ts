@@ -28,8 +28,12 @@ function getMinUrlIntervalMs(): number {
     const parsed = parseInt(raw, 10);
     if (!Number.isNaN(parsed) && parsed >= 0) return parsed;
   }
-  return 4000;
+  return 8000;
 }
+
+const CACHED_URL_TTL_MS = 20 * 60 * 1000; // 20 minutes
+const BATCH_BREATHER_EVERY = 20;
+const BATCH_BREATHER_MS = 120_000; // 2-minute breather every 20 URL fetches
 
 export interface BulkQueueBookInput {
   bookId: string;
@@ -50,6 +54,8 @@ interface QueueItemInternal {
   abookId?: string | null;
   ebookId?: string | null;
   directUrl?: string;
+  cachedUrl?: string;
+  cachedUrlExpiresAt?: number;
   controller: AbortController | null;
   finalPath: string;
   partPath: string;
@@ -154,6 +160,9 @@ interface DownloadManagerState {
   client: StorytelClient | null;
   rateLimitUntil: number;
   lastUrlRequestAt: number;
+  urlFetchCountSinceBreather: number;
+  autoRetryAt?: number | null;
+  autoRetryTimer?: ReturnType<typeof setTimeout> | null;
 }
 
 const globalForDownloads = globalThis as unknown as {
@@ -169,6 +178,7 @@ function getManager(): DownloadManagerState {
       client: null,
       rateLimitUntil: 0,
       lastUrlRequestAt: 0,
+      urlFetchCountSinceBreather: 0,
     };
   }
   return globalForDownloads.__storytelDownloadManager;
@@ -305,6 +315,7 @@ export function listDownloads(): {
   totalBytes: number;
   downloadsDir: string;
   settings: DownloadSettings;
+  autoRetryAt: string | null;
 } {
   const baseDir = getEffectiveDownloadsDir();
   const settings = getDownloadSettings();
@@ -347,6 +358,7 @@ export function listDownloads(): {
   );
 
   const mgr = getManager();
+  clearAutoRetryTimer();
   const queue = Array.from(mgr.items.values()).map((a) => ({ ...a.state }));
   const active = queue.filter(
     (q) => q.status === "downloading" || q.status === "queued" || q.status === "paused",
@@ -360,6 +372,7 @@ export function listDownloads(): {
     totalBytes,
     downloadsDir: baseDir,
     settings,
+    autoRetryAt: null,
   };
 }
 
@@ -426,6 +439,32 @@ async function waitWithAbort(ms: number, signal?: AbortSignal): Promise<void> {
   });
 }
 
+function clearAutoRetryTimer(): void {
+  const mgr = getManager();
+  if (mgr.autoRetryTimer) {
+    clearTimeout(mgr.autoRetryTimer);
+    mgr.autoRetryTimer = null;
+  }
+  mgr.autoRetryAt = null;
+}
+
+function pauseOtherQueueItems(excludeId: string): number {
+  const mgr = getManager();
+  mgr.lastUrlRequestAt = 0;
+  mgr.urlFetchCountSinceBreather = 0;
+  let count = 0;
+  for (const [id, item] of mgr.items.entries()) {
+    if (id === excludeId) continue;
+    if (
+      item.state.status === "downloading" ||
+      item.state.status === "queued"
+    ) {
+      if (pauseQueueItem(id)) count += 1;
+    }
+  }
+  return count;
+}
+
 async function resolveItemDownloadUrl(
   item: QueueItemInternal,
   client: StorytelClient | null,
@@ -434,19 +473,41 @@ async function resolveItemDownloadUrl(
   if (item.directUrl) {
     return item.directUrl;
   }
+  if (
+    item.cachedUrl &&
+    item.cachedUrlExpiresAt &&
+    Date.now() < item.cachedUrlExpiresAt
+  ) {
+    return item.cachedUrl;
+  }
   if (!client) {
     throw new Error("Oturum bulunamadı. Lütfen yeniden giriş yapın.");
   }
 
   const mgr = getManager();
   const minInterval = getMinUrlIntervalMs();
-  if (minInterval > 0 && mgr.lastUrlRequestAt > 0) {
-    const waitMs = mgr.lastUrlRequestAt + minInterval - Date.now();
-    if (waitMs > 0) {
-      await waitWithAbort(waitMs, signal);
+  if (minInterval > 0) {
+    const nowTs = Date.now();
+    let extraBreather = 0;
+    mgr.urlFetchCountSinceBreather = (mgr.urlFetchCountSinceBreather || 0) + 1;
+    if (mgr.urlFetchCountSinceBreather >= BATCH_BREATHER_EVERY) {
+      mgr.urlFetchCountSinceBreather = 0;
+      extraBreather = BATCH_BREATHER_MS;
+    }
+
+    const jitter = Math.floor(Math.random() * 2000);
+    const targetAt =
+      mgr.lastUrlRequestAt === 0
+        ? nowTs
+        : Math.max(nowTs, mgr.lastUrlRequestAt + minInterval + jitter) +
+          extraBreather;
+    // Reserve slot atomically before awaiting so concurrent workers queue cleanly
+    mgr.lastUrlRequestAt = targetAt;
+
+    if (targetAt > nowTs) {
+      await waitWithAbort(targetAt - nowTs, signal);
     }
   }
-  mgr.lastUrlRequestAt = Date.now();
 
   const now = Date.now();
   if (mgr.rateLimitUntil > now) {
@@ -454,24 +515,30 @@ async function resolveItemDownloadUrl(
   }
 
   try {
+    let resolved: string;
     if (item.state.format === "mp3") {
-      return await client.getAudioStreamUrl(item.state.bookId, item.abookId);
+      resolved = await client.getAudioStreamUrl(item.state.bookId, item.abookId);
+    } else {
+      const raw = await client.getEbookDownloadUrl(
+        item.state.bookId,
+        item.ebookId,
+      );
+      resolved = raw.startsWith("/")
+        ? new URL(raw, "https://www.storytel.com").toString()
+        : raw;
     }
-    const raw = await client.getEbookDownloadUrl(
-      item.state.bookId,
-      item.ebookId,
-    );
-    return raw.startsWith("/")
-      ? new URL(raw, "https://www.storytel.com").toString()
-      : raw;
+    item.cachedUrl = resolved;
+    item.cachedUrlExpiresAt = Date.now() + CACHED_URL_TTL_MS;
+    return resolved;
   } catch (err: any) {
     const msg = String(err?.message || "");
     if (msg.includes("429")) {
-      // Immediately pause the rest of the queue so we don't hammer Storytel and extend the cooldown
+      // Immediately pause all OTHER items so this item keeps its clear 429 error state
+      // while the rest of the queue stops hammering Storytel.
       mgr.rateLimitUntil = Date.now() + 60_000;
-      pauseAllQueue();
+      pauseOtherQueueItems(item.state.id);
       throw new Error(
-        "Storytel hız sınırı (HTTP 429) — kuyruk koruması için otomatik duraklatıldı. Bir süre bekleyip Devam Et'e basın.",
+        "Storytel hız sınırı (HTTP 429) — kuyruk koruması için duraklatıldı. Bir süre bekleyip Devam Et veya Tüm Hatalıları Yeniden Dene'ye basın.",
       );
     }
     throw err;
@@ -513,6 +580,10 @@ async function runDriveUploadItem(
   );
   const res = await fetch(downloadUrl, { signal: controller.signal });
   if (!res.ok || !res.body) {
+    if (res.status === 401 || res.status === 403) {
+      item.cachedUrl = undefined;
+      item.cachedUrlExpiresAt = undefined;
+    }
     throw new Error(`İndirme başarısız (HTTP ${res.status})`);
   }
 
@@ -571,6 +642,7 @@ async function runDriveUploadItem(
   item.state.percentage = 100;
   item.state.speedBps = 0;
   item.state.status = "completed";
+  console.log(`[download-queue] Completed: ${item.state.id} (${item.state.title})`);
 }
 
 async function runQueueItem(item: QueueItemInternal): Promise<void> {
@@ -660,6 +732,10 @@ async function runQueueItem(item: QueueItemInternal): Promise<void> {
     }
 
     if (!res.ok || !res.body) {
+      if (res.status === 401 || res.status === 403) {
+        item.cachedUrl = undefined;
+        item.cachedUrlExpiresAt = undefined;
+      }
       throw new Error(`İndirme başarısız (HTTP ${res.status})`);
     }
 
@@ -1094,7 +1170,10 @@ export function resumeQueueItem(id: string, client?: StorytelClient): boolean {
 }
 
 export function pauseAllQueue(): number {
+  clearAutoRetryTimer();
   const mgr = getManager();
+  mgr.lastUrlRequestAt = 0;
+  mgr.urlFetchCountSinceBreather = 0;
   let count = 0;
   for (const [id, item] of mgr.items.entries()) {
     if (
@@ -1108,11 +1187,31 @@ export function pauseAllQueue(): number {
 }
 
 export function resumeAllQueue(client?: StorytelClient): number {
+  clearAutoRetryTimer();
   const mgr = getManager();
   if (client) mgr.client = client;
+  mgr.rateLimitUntil = 0;
+  mgr.lastUrlRequestAt = 0;
+  mgr.urlFetchCountSinceBreather = 0;
   let count = 0;
   for (const [id, item] of mgr.items.entries()) {
-    if (item.state.status === "paused" || item.state.status === "error") {
+    if (item.state.status === "paused") {
+      if (resumeQueueItem(id, client)) count += 1;
+    }
+  }
+  return count;
+}
+
+export function retryAllErrorsQueue(client?: StorytelClient): number {
+  clearAutoRetryTimer();
+  const mgr = getManager();
+  if (client) mgr.client = client;
+  mgr.rateLimitUntil = 0;
+  mgr.lastUrlRequestAt = 0;
+  mgr.urlFetchCountSinceBreather = 0;
+  let count = 0;
+  for (const [id, item] of mgr.items.entries()) {
+    if (item.state.status === "error") {
       if (resumeQueueItem(id, client)) count += 1;
     }
   }
@@ -1126,8 +1225,7 @@ export function clearFinishedQueue(): number {
     if (
       item.state.status === "completed" ||
       item.state.status === "skipped" ||
-      item.state.status === "cancelled" ||
-      item.state.status === "error"
+      item.state.status === "cancelled"
     ) {
       mgr.items.delete(id);
       removed += 1;

@@ -265,7 +265,7 @@ export default function SearchView({
     const id = selectedBook.id;
     if (detailFormats[id]) return;
     let active = true;
-    fetch(`/api/books/${encodeURIComponent(id)}`)
+    fetch(`/api/books/${encodeURIComponent(id)}?quick=1`)
       .then((r) => (r.ok ? r.json() : null))
       .then((d) => {
         if (!active || !d) return;

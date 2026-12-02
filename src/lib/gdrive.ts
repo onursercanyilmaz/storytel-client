@@ -241,7 +241,7 @@ async function fetchDriveUserInfo(
       `${apiBase}/drive/v3/about?fields=user(emailAddress,displayName)`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(30000),
       },
     );
     if (!res.ok) return {};
@@ -365,7 +365,7 @@ export async function getValidDriveAccessToken(): Promise<string> {
           method: "POST",
           headers: { "Content-Type": "application/x-www-form-urlencoded" },
           body: body.toString(),
-          signal: AbortSignal.timeout(15000),
+          signal: AbortSignal.timeout(30000),
         });
 
         const data = (await res.json().catch(() => ({}))) as {
@@ -432,7 +432,7 @@ export async function ensureDriveFolder(
         `${apiBase}/drive/v3/files/${encodeURIComponent(cfg.folderId)}?fields=id,trashed`,
         {
           headers: { Authorization: `Bearer ${accessToken}` },
-          signal: AbortSignal.timeout(10000),
+          signal: AbortSignal.timeout(30000),
         },
       );
       if (checkRes.ok) {
@@ -451,7 +451,7 @@ export async function ensureDriveFolder(
       `${apiBase}/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=1`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(30000),
       },
     );
     if (searchRes.ok) {
@@ -477,7 +477,7 @@ export async function ensureDriveFolder(
         name: folderName,
         mimeType: "application/vnd.google-apps.folder",
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(30000),
     });
 
     if (!createRes.ok) {
@@ -522,7 +522,7 @@ export async function ensureDriveSubfolder(
       `${apiBase}/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name)&pageSize=1`,
       {
         headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(10000),
+        signal: AbortSignal.timeout(30000),
       },
     );
     if (searchRes.ok) {
@@ -545,7 +545,7 @@ export async function ensureDriveSubfolder(
         mimeType: "application/vnd.google-apps.folder",
         parents: [parentFolderId],
       }),
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(30000),
     });
 
     if (!createRes.ok) {
@@ -646,7 +646,7 @@ export async function findDriveFile(
     `${apiBase}/drive/v3/files?q=${encodeURIComponent(q)}&fields=files(id,name,size)&pageSize=10`,
     {
       headers: { Authorization: `Bearer ${accessToken}` },
-      signal: AbortSignal.timeout(10000),
+      signal: AbortSignal.timeout(30000),
     },
   );
   if (!res.ok) {

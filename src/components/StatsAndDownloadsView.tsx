@@ -44,6 +44,7 @@ export function DownloadsView({
   const { playBook, isElectronApp } = usePlayer();
   const [files, setFiles] = useState<DownloadEntry[]>([]);
   const [queue, setQueue] = useState<ActiveDownload[]>([]);
+  const [autoRetryAt, setAutoRetryAt] = useState<string | null>(null);
   const [concurrency, setConcurrency] = useState<number>(2);
   const [totalBytes, setTotalBytes] = useState(0);
   const [downloadsDir, setDownloadsDir] = useState("");
@@ -52,6 +53,7 @@ export function DownloadsView({
   const [uploadingLocal, setUploadingLocal] = useState(false);
   const localInputRef = useRef<HTMLInputElement | null>(null);
   const prevFilesCountRef = useRef<number | null>(null);
+  const hasRunningRef = useRef<boolean>(false);
   const [loading, setLoading] = useState(true);
   const [driveStatus, setDriveStatus] = useState<{
     configured: boolean;
@@ -71,15 +73,19 @@ export function DownloadsView({
   const [organizeByBookFolder, setOrganizeByBookFolder] = useState(true);
   const [savingPath, setSavingPath] = useState(false);
 
-  const load = async () => {
+  const load = async (includeLocalBooks = false) => {
     try {
       const [dlRes, locRes] = await Promise.all([
         fetch("/api/downloads"),
-        fetch("/api/local-books"),
+        includeLocalBooks ? fetch("/api/local-books") : Promise.resolve(null),
       ]);
       if (dlRes.ok) {
         const data = await dlRes.json();
         const nextFiles: DownloadEntry[] = data.files || [];
+        const nextQueue: ActiveDownload[] = data.queue || data.active || [];
+        hasRunningRef.current = nextQueue.some(
+          (q) => q.status === "downloading" || q.status === "queued",
+        );
         if (
           prevFilesCountRef.current !== null &&
           nextFiles.length !== prevFilesCountRef.current
@@ -88,7 +94,8 @@ export function DownloadsView({
         }
         prevFilesCountRef.current = nextFiles.length;
         setFiles(nextFiles);
-        setQueue(data.queue || data.active || []);
+        setQueue(nextQueue);
+        setAutoRetryAt(data.autoRetryAt || null);
         if (typeof data.concurrency === "number") {
           setConcurrency(data.concurrency);
         }
@@ -105,7 +112,7 @@ export function DownloadsView({
           );
         }
       }
-      if (locRes.ok) {
+      if (locRes && locRes.ok) {
         const lData = await locRes.json();
         setLocalBooks(lData.books || []);
       }
@@ -122,7 +129,7 @@ export function DownloadsView({
       const fd = new FormData();
       fd.append("file", file);
       const res = await fetch("/api/local-books", { method: "POST", body: fd });
-      if (res.ok) await load();
+      if (res.ok) await load(true);
     } finally {
       setUploadingLocal(false);
       e.target.value = "";
@@ -131,7 +138,7 @@ export function DownloadsView({
 
   const handleDeleteLocal = async (id: string) => {
     await fetch(`/api/local-books?id=${encodeURIComponent(id)}`, { method: "DELETE" });
-    await load();
+    await load(true);
   };
 
   const loadDriveStatus = async () => {
@@ -149,9 +156,17 @@ export function DownloadsView({
   };
 
   useEffect(() => {
-    void load();
+    void load(true);
     void loadDriveStatus();
-    const interval = setInterval(() => void load(), 2500);
+    let ticks = 0;
+    const interval = setInterval(() => {
+      ticks += 1;
+      // Poll fast (2.5s) ONLY while an item is actively downloading/queued;
+      // when paused/idle, poll quietly once every 30s (12 ticks).
+      if (hasRunningRef.current || ticks % 12 === 0) {
+        void load(false);
+      }
+    }, 2500);
 
     const onMessage = (ev: MessageEvent) => {
       if (ev.origin !== window.location.origin) return;
@@ -213,7 +228,14 @@ export function DownloadsView({
   };
 
   const handleQueueAction = async (
-    action: "pause" | "resume" | "pause_all" | "resume_all" | "retry" | "set_concurrency",
+    action:
+      | "pause"
+      | "resume"
+      | "pause_all"
+      | "resume_all"
+      | "retry"
+      | "retry_all"
+      | "set_concurrency",
     opts?: { id?: string; concurrency?: number },
   ) => {
     const res = await fetch("/api/downloads/queue", {
@@ -225,6 +247,7 @@ export function DownloadsView({
       const data = await res.json();
       setFiles(data.files || []);
       setQueue(data.queue || data.active || []);
+      setAutoRetryAt(data.autoRetryAt || null);
       if (typeof data.concurrency === "number") setConcurrency(data.concurrency);
       setTotalBytes(data.totalBytes || 0);
     }
@@ -239,6 +262,7 @@ export function DownloadsView({
       const data = await res.json();
       setFiles(data.files || []);
       setQueue(data.queue || data.active || []);
+      setAutoRetryAt(data.autoRetryAt || null);
       setTotalBytes(data.totalBytes || 0);
     }
   };
@@ -630,6 +654,7 @@ export function DownloadsView({
         const downloadingItems = queue.filter((q) => q.status === "downloading");
         const queuedItems = queue.filter((q) => q.status === "queued");
         const pausedItems = queue.filter((q) => q.status === "paused");
+        const errorItems = queue.filter((q) => q.status === "error");
         const doneCount = queue.filter(
           (q) => q.status === "completed" || q.status === "skipped",
         ).length;
@@ -637,7 +662,6 @@ export function DownloadsView({
           (q) =>
             q.status === "completed" ||
             q.status === "skipped" ||
-            q.status === "error" ||
             q.status === "cancelled",
         ).length;
         const totalSpeed = downloadingItems.reduce(
@@ -656,6 +680,20 @@ export function DownloadsView({
                   <span>· {queuedItems.length} sırada</span>
                   {pausedItems.length > 0 && (
                     <span>· {pausedItems.length} duraklatıldı</span>
+                  )}
+                  {errorItems.length > 0 && (
+                    <span className="text-red-500 font-semibold">
+                      · {errorItems.length} hatalı
+                    </span>
+                  )}
+                  {autoRetryAt && (
+                    <span className="text-amber-500 font-semibold">
+                      · Otomatik deneme:{" "}
+                      {new Date(autoRetryAt).toLocaleTimeString("tr-TR", {
+                        hour: "2-digit",
+                        minute: "2-digit",
+                      })}
+                    </span>
                   )}
                   {totalSpeed > 0 && (
                     <span className="text-[#FF5500] font-semibold">
@@ -704,7 +742,18 @@ export function DownloadsView({
                     className="px-3 py-1.5 rounded-full st-accent-bg text-white text-xs font-semibold flex items-center gap-1 cursor-pointer"
                   >
                     <Play className="w-3.5 h-3.5" />
-                    <span>Devam Et</span>
+                    <span>Devam Et ({pausedItems.length})</span>
+                  </button>
+                )}
+
+                {errorItems.length > 0 && (
+                  <button
+                    type="button"
+                    onClick={() => void handleQueueAction("retry_all")}
+                    className="px-3 py-1.5 rounded-full bg-amber-500/15 border border-amber-500/40 text-amber-500 hover:bg-amber-500 hover:text-white text-xs font-bold flex items-center gap-1 transition cursor-pointer"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>Tüm Hatalıları Yeniden Dene ({errorItems.length})</span>
                   </button>
                 )}
 

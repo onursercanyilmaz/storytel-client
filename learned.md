@@ -274,7 +274,10 @@ Statik bir tanıtım sayfası için ayrı branch (`gh-pages`) tutmaya gerek yokt
 - **Etkilenmeyen Uçlar**: `/libraries/bookshelf`, `/book-details/...`, `/search/v2`, `/bookmarks/position` normal (`200 OK`) çalışmaya devam ediyor; yalnızca `assets/v2/consumables/*/abook` (ve oynatma akışı) kilitleniyor.
 
 ### Uygulanan Koruma Kuralları (`src/lib/downloads.ts` & `BulkDownloadModal.tsx`)
-1. **İstek Aralığı (Pacing)**: `resolveItemDownloadUrl` içinde Storytel stream/ebook URL istekleri arasında minimum **4 saniye** (`MIN_STORYTEL_URL_INTERVAL_MS = 4000`, maks ~15 kitap/dk) bekleme uygulanır.
-2. **Varsayılan Paralellik**: Toplu indirme varsayılanı **`1x`** (Sıralı) olarak ayarlandı.
-3. **429 Anında Otomatik Duraklatma**: `HTTP 429` alındığında art arda tekrar deneyerek Storytel penceresini uzatmak yerine `pauseAllQueue()` ile tüm kuyruk anında duraklatılır.
-4. **Sadece Eksikler Kuyruklanır**: `listAllDriveUploadedFiles` + lokal disk kontrolü ile zaten mevcut olan kitaplar Storytel API'ye hiç sorulmaz.
+1. **Atomik Slot Rezervasyonu + Rastgele Jitter (`8 sn + 0..2 sn`)**: `resolveItemDownloadUrl` her işçiye sırayla zaman dilimi rezerve eder; `2x–4x` paralellikte bile işçiler aynı anda Storytel'e istek atamaz (dakikada en fazla ~6–7 istek).
+2. **Her 20 İstekten Sonra 2 Dakika Otomatik Mola (`BATCH_BREATHER`)**: Saatlik/kayan pencere anti-scraping kotasına takılmamak için her 20 URL çözümlemesinden sonra otomatik 120 sn dinlenme uygulanır.
+3. **İmzalı CDN URL Önbelleği (`20 dk TTL`)**: Duraklatıp devam ettirilen (`Range` resume) indirmelerde Storytel `assets/v2/consumables/*` ucu tekrar çağrılmaz; mevcut CDN bağlantısı kullanılır (CDN `401/403` dönerse otomatik yenilenir).
+4. **Varsayılan Paralellik**: Toplu indirme varsayılanı **`1x`** (Önerilen) olarak ayarlandı.
+5. **429 Anında Akıllı Duraklatma (`pauseOtherQueueItems`)**: `HTTP 429` alındığında ilgili öğe net hata mesajıyla `error` durumuna geçerken kuyruktaki diğer tüm öğeler `paused` durumuna alınır; Storytel'e ek istek gönderilmez.
+6. **Sadece Eksikler Kuyruklanır**: `listAllDriveUploadedFiles` + lokal disk kontrolü ile zaten mevcut olan kitaplar Storytel API'ye hiç sorulmaz.
+7. **Detay/Önizleme Ekranlarında Gizli Stream Probe Kaldırıldı (`GET /api/books/[id]`)**: Önceden her kitap detayı ve Keşfet önizlemesi yalnızca dosya boyutu (`~MB`) hesaplamak için arka planda `getAudioStreamUrl` + `getEbookDownloadUrl` çağırıp Storytel `429` kotasını gizlice tüketiyordu. Artık varsayılan olarak süre bazlı tahmin kullanılır; `assets/v2/consumables/*` yalnızca gerçek dinleme ve indirme başlatıldığında çağrılır.
